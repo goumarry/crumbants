@@ -20,6 +20,8 @@ export function dev(app: App) {
   };
   (window as unknown as { dbg: typeof d }).dbg = d;
   app.onFrame = () => { if (shot) { const f = shot; shot = null; app.engine.renderer.domElement.toBlob(b => f(b!), 'image/jpeg', 0.9); } };
+  // F9 : un million de pièces pour essayer
+  window.addEventListener('keydown', e => { if (e.code !== 'F9' || app.menus.open) return; e.preventDefault(); app.game.money += 1e6; app.hud.feed('+1M (essai)', '#ffe39a', 'cart'); });
   if (q.has('play')) { app.menus.show(null); app.start(q.has('new'), 'Fourmi', 0); }
   const ready = () => mesherIdle();
   if (q.has('remote')) void import('../tools/remote').then(m => m.remote(ready));

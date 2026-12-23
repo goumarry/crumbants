@@ -14,6 +14,7 @@ Les règles et l'équilibrage sont décrits dans [GAME_DESIGN.md](GAME_DESIGN.md
 
 ## Essais rapides (version de développement)
 - `?play` : entre directement en jeu ; `?play&new` : partie neuve. **Attention, elle remplace la sauvegarde de ce navigateur.**
+- **F9** : +1 million de pièces (absent de la version publiée).
 - Dans la console, `dbg.g` est la partie en cours (`dbg.g.money = 1e6`), `dbg.app.simSpeed = 10` accélère le temps.
 - `node tools/gpu.mjs dossier "?play&new" vue=` : capture d'écran automatique dans Edge (Windows), sur la vraie carte graphique.
 
