@@ -1,0 +1,27 @@
+{
+  "name": "crumbants",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "test": "node tools/sim.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "assets": "node tools/assets.mjs",
+    "zip": "npm run build && cd dist && python3 -m zipfile -c ../crumbants-crazygames.zip *"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "meshoptimizer": "1.3.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  },
+  "description": "Crumbants : une petite fourmi, six gâteaux géants, six fèves. Jeu 3D pour navigateur (CrazyGames)."
+}
