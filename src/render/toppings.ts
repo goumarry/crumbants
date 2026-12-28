@@ -120,6 +120,7 @@ export class Toppings {
   }
 }
 const topMat = (n: string) => surf({
+  cut: true,
   uniforms: { look: { value: new THREE.Vector3(...(LOOK[n].slice(0, 3) as [number, number, number])) } }, fdecl: 'uniform vec3 look;', side: THREE.DoubleSide,
   decl: 'VARY vec3 vCol; VARY vec3 vO;', vdecl: 'in vec4 col; in vec4 iT;', vert: 'vCol = col.rgb * iT.rgb; vO = P;',
   frag: `s.col = vCol; s.rough = look.x; s.coat = look.y; s.sss = look.z; s.rim = .25; s.ao = mix(.55, 1., smoothstep(0., .7, vO.y));

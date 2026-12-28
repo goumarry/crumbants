@@ -3,11 +3,11 @@
 // Grille CW × CW × LAYERS centrée en (cx, cz) ; bloc b = i + k·CW + y·AREA.
 // La simulation fait autorité : aucun rendu ici.
 // ─────────────────────────────────────────────────────────────
-import { ANT_H, ANT_R, AREA, BLOCKS, CAKE_POS, CAKE_R, CW, FALL_G, LAYERS, OFF, RUBBLE_KEEP, STUN_WORKER, SUPPORT, THEMES, cpvOf, valueMultOf, type CakeTheme } from '../core/cfg';
+import { ANT_H, ANT_R, AREA, BLOCKS, CAKE_POS, CAKE_R, CW, FALL_G, LAYERS, OFF, RAGE_LOOSE, RUBBLE_KEEP, STUN_WORKER, SUPPORT, THEMES, cpvOf, valueMultOf, type CakeTheme } from '../core/cfg';
 import { clamp, v3, type V3 } from '../core/math';
 import type { GameState } from './game';
 
-export interface FallingBlock { i: number; k: number; y: number; py: number; y0: number; vel: number; v: number; feve: boolean; crust: number }
+export interface FallingBlock { i: number; k: number; y: number; py: number; y0: number; vel: number; v: number; lost: number; feve: boolean; crust: number }
 
 export const idxI = (b: number) => b % CW;
 export const idxK = (b: number) => ((b / CW) | 0) % CW;
@@ -15,7 +15,7 @@ export const idxY = (b: number) => (b / AREA) | 0;
 
 // La forme d'origine est la même pour les six gâteaux
 const H0 = new Uint8Array(AREA), HX = new Float32Array(AREA);
-const fevePool: number[] = [];
+const fevePool: number[] = [], INNER = new Uint8Array(BLOCKS);
 let blocksTotal = 0;
 for (let k = 0; k < CW; k++) for (let i = 0; i < CW; i++) {
   const x = i - OFF + 0.5, z = k - OFF + 0.5, r = Math.sqrt(x * x + z * z);
@@ -27,9 +27,15 @@ for (let k = 0; k < CW; k++) for (let i = 0; i < CW; i++) {
   H0[c] = hi;
   blocksTotal += hi;
   // la fève : n'importe quelle hauteur, jamais dans la couche du sol ni dans le dessus
-  if (r <= CAKE_R - 3 && hi >= 4) for (let y = 1; y < hi - 1; y++) fevePool.push(c + y * AREA);
+  if (r <= CAKE_R - 3 && hi >= 4) for (let y = 1; y < hi - 1; y++) { fevePool.push(c + y * AREA); INNER[c + y * AREA] = r > CAKE_R - 9 ? 2 : 1; }
 }
 export { H0 as CAKE_H0, HX as CAKE_HX };
+
+// Friandises prises dans la pâte : leur place découle du numéro du bloc, il n'y a donc rien à enregistrer
+// que celles déjà parties. 1 : cerise confite, 2 : noisette pralinée, 3 : étoile en sucre.
+export const SWEETS = ['', 'cerise', 'noisette', 'etoile'] as const;
+const SWEET_EVERY = 70, SWEET_FIRST = 30; // plus serrées au bord du premier gâteau : on en découvre une dès les premiers coups de mandibule
+const hash = (a: number, b: number) => { let h = Math.imul(a ^ 0x5bd1e995, 0x27d4eb2d) ^ Math.imul(b + 77, 0x165667b1); h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 export abstract class CakeBase {
   readonly n: number;                    // numéro affiché (1 = premier gâteau)
@@ -52,12 +58,14 @@ export abstract class CakeBase {
   remaining = 0;
   readonly total: number;
 
+  readonly gone = new Set<number>();     // friandises déjà prises
   readonly falling: FallingBlock[] = [];
   readonly critical = new Set<number>(); // plafonds au bord de la rupture
-  relax = 0;                             // 0 règles normales, 1 sans marge, 2 enragées (cf. gallery.ts)
+  relax = 0;                             // 0 règles normales, 2 enragées (cf. gallery.ts)
 
   // colonnes modifiées depuis le dernier passage du rendu
   readonly dirtyCols: number[] = [];
+  log: Set<number> | null = null;        // coop : blocs modifiés depuis le dernier envoi
   private readonly dirtyFlag = new Uint8Array(AREA);
   private stabQ: number[] = [];
 
@@ -75,6 +83,13 @@ export abstract class CakeBase {
 
   protected abstract markGal(): void;
 
+  // friandise encore prise dans le bloc b (0 : aucune)
+  sweet(b: number): number {
+    if (!INNER[b] || this.cake[b] === 0 || b === this.feve) return 0;
+    const h = hash(b, this.index * 31 + this.game.meta.picnic * 997) * (this.index === 0 && INNER[b] === 2 ? SWEET_FIRST : SWEET_EVERY);
+    return h >= 1 || this.gone.has(b) ? 0 : h < 0.7 ? 1 : h < 0.95 ? 2 : 3;
+  }
+
   init(data?: Uint32Array, feve?: number) {
     if (data) this.cake.set(data);
     else for (let c = 0; c < AREA; c++) for (let y = 0; y < H0[c]; y++) this.cake[c + y * AREA] = this.cpv;
@@ -88,7 +103,7 @@ export abstract class CakeBase {
       if (t >= 0) this.crust[c + t * AREA] = 1;
       this.touch(c);
     }
-    this.falling.length = 0;
+    this.falling.length = 0; this.gone.clear();
     this.stabQ.length = 0;
     this.critical.clear();
     this.recomputeRegion(0, CW - 1, 0, CW - 1, 0, []);
@@ -100,6 +115,7 @@ export abstract class CakeBase {
     this.dirtyFlag[col] = 1;
     this.dirtyCols.push(col);
   }
+  mirrorTouch(c: number) { this.recalcColTop(c); this.touch(c); }
   clearDirty() {
     for (const c of this.dirtyCols) this.dirtyFlag[c] = 0;
     this.dirtyCols.length = 0;
@@ -130,7 +146,7 @@ export abstract class CakeBase {
   private revealFeve(who: string) {
     if (this.game.feveObj || this.feve < 0) return;
     const p = this.wpos(this.feve);
-    this.game.feveObj = { cake: this.index, pos: p, vy: 0, carried: false };
+    this.game.feveObj = { cake: this.index, pos: p, vy: 0, carried: false, by: 0 };
     this.feve = -1;
     this.game.emit({ type: 'feveReveal', cake: this.index, who, pos: v3(p.x, p.y + 0.3, p.z) });
   }
@@ -140,7 +156,8 @@ export abstract class CakeBase {
     const v = this.cake[b];
     if (v === 0 || n <= 0) return 0;
     const take = Math.min(v, n);
-    this.cake[b] = v - take;
+    if (take === v && this.sweet(b)) this.gone.add(b);
+    this.cake[b] = v - take; this.log?.add(b);
     this.remaining -= take;
     this.game.noteCrumbs(who, take);
     const c = b % AREA;
@@ -183,16 +200,17 @@ export abstract class CakeBase {
   // Un bloc se détache : il perd une partie de ses miettes et commence à tomber.
   private detach(b: number, keepAll: boolean) {
     const v = this.cake[b];
-    // enragement : les éboulements que provoquent les ouvrières ne gaspillent rien
-    const kept = keepAll || this.relax >= 2 ? v : Math.max(1, Math.floor(v * RUBBLE_KEEP));
-    this.cake[b] = 0;
+    if (this.sweet(b)) { this.gone.add(b); const p = this.wpos(b); p.y += 0.3; this.game.spill(p, Math.max(3, this.game.stats().bite * 4), this.index, 3); } // elle éclate en morceaux à ramasser
+    // enragement : les éboulements que provoquent les ouvrières n'éparpillent que quelques miettes, à ramasser
+    const kept = keepAll || this.game.meta.mod('keep') > 1 ? v : Math.max(1, Math.floor(v * (this.relax >= 2 ? 1 - RAGE_LOOSE : RUBBLE_KEEP)));
+    this.cake[b] = 0; this.log?.add(b);
     this.remaining -= v - kept;
     this.stab[b] = 0;
     this.critical.delete(b);
     const c = b % AREA, y = idxY(b);
     this.touch(c);
     this.recalcColTop(c);
-    this.falling.push({ i: idxI(b), k: idxK(b), y, py: y, y0: y, vel: 0, v: kept, feve: b === this.feve, crust: this.crust[b] });
+    this.falling.push({ i: idxI(b), k: idxK(b), y, py: y, y0: y, vel: 0, v: kept, lost: v - kept, feve: b === this.feve, crust: this.crust[b] });
     this.crust[b] = 0;
   }
 
@@ -223,6 +241,7 @@ export abstract class CakeBase {
       for (const b of fell) { total++; sx += idxI(b); sy += idxY(b); sz += idxK(b); }
       this.stabQ = fell;
     }
+    if (total) this.game.meta?.count('collapse', 1);
     if (total) this.game.emit({ type: 'collapse', cake: this.index, n: total, pos: v3(sx / total - this.ix + 0.5, sy / total, sz / total - this.iz + 0.5) });
   }
 
@@ -253,7 +272,7 @@ export abstract class CakeBase {
     while (y < LAYERS && cake[col + y * AREA] !== 0) y++;
     if (y >= LAYERS) { this.remaining -= f.v; return; }
     const b = col + y * AREA;
-    cake[b] = f.v;
+    cake[b] = f.v; this.log?.add(b);
     this.touch(col);
     this.markGal();
     this.recalcColTop(col);
@@ -268,24 +287,27 @@ export abstract class CakeBase {
     this.crust[b] = f.crust;
     if (y > 0 && f.crust && this.crust[b - AREA]) this.crust[b - AREA] = 0;
 
-    const wx = f.i - this.ix, wz = f.k - this.iz, g = this.game, p = g.player;
+    const wx = f.i - this.ix, wz = f.k - this.iz, g = this.game;
+    // la moitié perdue vole en morceaux, à ramasser
+    if (f.lost > 0) g.spill(v3(wx + 0.5, y + 0.9, wz + 0.5), f.lost, this.index, 1);
     g.emit({ type: 'land', pos: v3(wx + 0.5, y, wz + 0.5) });
     // écrasement de la fourmi joueuse : la moitié du sac est perdue
     const under = (q: V3, r: number, h: number) => q.x + r > wx && q.x - r < wx + 1 && q.z + r > wz && q.z - r < wz + 1 && q.y < y + 1 && q.y + h > y - 0.2;
-    if (under(p.pos, ANT_R, ANT_H)) {
+    for (const p of g.players()) if (under(p.pos, ANT_R, ANT_H)) {
       const lost = Math.floor(p.bag / 2);
       if (p.bag > 0) {
         const keep = (p.bag - lost) / p.bag;
         p.bagV *= keep;
         for (let c = 0; c < p.bagC.length; c++) p.bagC[c] = Math.round(p.bagC[c] * keep);
+        g.spill(p.pos, lost, p.bagCake, 5);
       }
       p.bag -= lost;
-      g.emit({ type: 'crush', who: 'me', n: lost, pos: { ...p.pos } });
+      g.emit({ type: 'crush', cake: p.id, n: lost, pos: { ...p.pos } });
     }
     // … et les ouvrières (enragées, elles encaissent sans broncher)
     for (const w of g.colony.workers) {
       if (w.stun > 0 || (this.relax >= 2 && w.cake === this.index)) continue;
-      if (under(w.pos, 0.2, 0.45)) { w.stun = STUN_WORKER; w.load = 0; w.loadV = 0; }
+      if (under(w.pos, 0.2, 0.45)) { w.stun = STUN_WORKER; if (w.load > 0) g.spill(w.pos, w.load, w.loadC, 3); w.load = 0; w.loadV = 0; }
     }
   }
 }

@@ -31,12 +31,13 @@ vec3 grade(vec3 c) {
 
 export const LIGHT = /* glsl */`
 uniform vec3 uSunDir, uSunCol, uLampPos, uLampCol;
-uniform float uTime;
+uniform float uTime, uDusk;                         // uDusk : 0 plein jour → 1 soir d'orage
 uniform samplerCube uEnv;
 uniform highp sampler2DShadow uShadowA, uShadowB;   // A : décor (grande zone) · B : ce qui bouge (près de la caméra)
 uniform mat4 uShadowMA, uShadowMB;
 uniform vec4 uShadowT;                              // taille d'un texel : A (uv, monde), B (uv, monde)
 
+float cloudShade(vec3 W);
 float pcf(highp sampler2DShadow m, vec3 q, float t) {
 #if QUALITY == 0
   return texture(m, q);
@@ -45,6 +46,8 @@ float pcf(highp sampler2DShadow m, vec3 q, float t) {
   return .25 * (texture(m, q + vec3(-.75, -.75, 0.) * t) + texture(m, q + vec3(.75, -.75, 0.) * t) + texture(m, q + vec3(-.75, .75, 0.) * t) + texture(m, q + vec3(.75, .75, 0.) * t));
 #endif
 }
+// ombres des nuages qui passent sur la nappe
+float cloudShade(vec3 W) { return mix(.66, 1., smoothstep(.36, .5, textureLod(uNoise, vec3((W.xz + W.y * .6) * .0021 + vec2(uTime * .0031, uTime * .0012), .31), 0.).g)); }
 float sunShadow(vec3 W, vec3 N) {
   float slope = 1. - clamp(dot(N, uSunDir), 0., 1.);
   vec3 a = (uShadowMA * vec4(W + N * uShadowT.y * (1. + 2. * slope), 1.)).xyz;
@@ -55,6 +58,9 @@ float sunShadow(vec3 W, vec3 N) {
     vec2 eb = smoothstep(vec2(.5), vec2(.45), abs(b.xy - .5));
     s = min(s, mix(1., pcf(uShadowB, b, uShadowT.z), eb.x * eb.y));
   }
+#if QUALITY > 0
+  s *= cloudShade(W);
+#endif
   return s;
 }
 struct Surf { vec3 col; float rough, metal, spec, sss, ao; vec3 glow; float rim, coat; };
@@ -62,7 +68,7 @@ Surf surf(vec3 col, float rough) { return Surf(col, rough, 0., .5, 0., 1., vec3(
 
 vec3 ambient(vec3 n) {
   vec3 side = vec3(.42, .47, .53), up = vec3(.44, .57, .78), down = vec3(.40, .29, .24);
-  return n.y > 0. ? mix(side, up, n.y) : mix(side, down, -n.y);
+  return (n.y > 0. ? mix(side, up, n.y) : mix(side, down, -n.y)) * mix(vec3(1.), vec3(.62, .46, .72), uDusk);
 }
 float ggx(float nh, float a) { float a2 = a * a, d = nh * nh * (a2 - 1.) + 1.; return a2 / (3.14159 * d * d); }
 vec3 envBrdf(vec3 f0, float rough, float nv) {
@@ -71,7 +77,7 @@ vec3 envBrdf(vec3 f0, float rough, float nv) {
   vec2 ab = vec2(-1.04, 1.04) * a + r.zw;
   return f0 * ab.x + ab.y;
 }
-vec3 fog(vec3 c, float d) { return mix(c, vec3(.70, .82, .92), (1. - exp(-d * .00045)) * .8); }
+vec3 fog(vec3 c, float d) { return mix(c, mix(vec3(.70, .82, .92), vec3(.52, .27, .30), uDusk), (1. - exp(-d * .00045)) * .8); }
 
 vec3 lit(Surf s, vec3 N, vec3 G, vec3 W) {
   vec3 E = cameraPosition - W; float dist = length(E); vec3 V = E / dist;
@@ -91,10 +97,11 @@ vec3 lit(Surf s, vec3 N, vec3 G, vec3 W) {
   // reflet du ciel
   vec3 R = reflect(-V, N);
   float occ = clamp(pow(nv + s.ao, exp2(-16. * a - 1.)) - 1. + s.ao, 0., 1.);
-  c += textureLod(uEnv, R, s.rough * 6.).rgb * envBrdf(f0, s.rough, nv) * occ;
+  vec3 sky = mix(vec3(1.), vec3(.75, .45, .55), uDusk);
+  c += textureLod(uEnv, R, s.rough * 6.).rgb * sky * envBrdf(f0, s.rough, nv) * occ;
   if (s.coat > 0.) {
     float fr = .04 + .96 * pow(1. - nv, 5.);
-    c += s.coat * (textureLod(uEnv, R, .8).rgb * fr * occ + min(ggx(nh, .02), 40.) * .012 * k * sh * uSunCol);
+    c += s.coat * (textureLod(uEnv, R, .8).rgb * sky * fr * occ + min(ggx(nh, .02), 40.) * .012 * k * sh * uSunCol);
   }
   if (s.rim > 0.) c += s.rim * pow(1. - nv, 4.) * mix(vec3(.6), s.col, .5) * ambient(N) * s.ao;
   // lampe de la joueuse, sous terre
@@ -136,8 +143,9 @@ float prop(inout Surf s, vec4 m, vec3 obj, vec3 n) {
   if (kind == 1) {
     float warp = fbm(p * vec3(.15, .8, .8)) * 2.5, ring = fract((length(p.yz * vec2(1., 1.6)) + warp) * 2.2);
     float grain = smoothstep(0., .6, ring) * (1. - smoothstep(.75, 1., ring)), pores = vn(vec3(p.x * .6, p.y * 18., p.z * 18.));
-    s.col *= (.78 + .3 * grain + .1 * (big - .5)) * (.94 + .08 * pores);
-    h = grain * .4 + pores * .15; s.rough = clamp(s.rough + (pores - .5) * .15, .05, 1.);
+    float fib = vn(vec3(p.x * 1.6, p.y * 46., p.z * 46.)), streak = smoothstep(.68, .86, vn(vec3(p.x * .35, p.y * 9., p.z * 9.) + 5.));
+    s.col *= (.74 + .34 * grain + .1 * (big - .5)) * (.86 + .24 * fib); s.col = mix(s.col, s.col * vec3(.52, .44, .38), streak * .55);
+    h = grain * .4 + fib * .35 - streak * .3; if (s.rough < .6) s.coat = .22; s.rough = clamp(s.rough + (pores - .5) * .15, .05, 1.);
   } else if (kind == 2) {
     vec2 q = uv * 1.6, c = floor(q), f = fract(q);
     bool hz = mod(c.x + c.y, 2.) < 1.;
@@ -146,7 +154,9 @@ float prop(inout Surf s, vec4 m, vec3 obj, vec3 n) {
     s.col *= (.62 + .42 * strand) * (.9 + .12 * fib) * (.92 + .16 * vn(vec3(c * 3.1, 1.)));
     s.col = mix(s.col, s.col * vec3(.7, .55, .4), (1. - strand) * .5); s.rough = .7;
   } else if (kind == 3) {
-    s.col *= .97 + .05 * big; s.rough *= .8 + .4 * big; s.spec = .6; s.sss = .05; s.coat = .35;
+    vec2 sp = cells(p * 14.); float speck = (1. - smoothstep(.1, .2, sp.x)) * step(.86, sp.y);
+    s.col *= .95 + .09 * big; s.col = mix(s.col, s.col * vec3(.5, .36, .24), speck * .65); s.col *= mix(vec3(.9, .88, .86), vec3(1.), smoothstep(.45, 1., s.ao));
+    s.rough *= .7 + .6 * big; s.spec = .6; s.sss = .05; s.coat = .5; h = big * .5 - speck * .2;
   } else if (kind == 4 || kind == 14) {
     if (kind == 14) {
       vec2 g = uv * 2., fw = fwidth(g) + 1e-4, st = clamp((abs(fract(g) - .5) - .25) / fw + .5, 0., 1.);
@@ -157,11 +167,13 @@ float prop(inout Surf s, vec4 m, vec3 obj, vec3 n) {
     weave = mix(weave, .5, far); s.col *= .86 + .18 * weave + .06 * (big - .5); h = weave * .5 * (1. - far); s.rough = .92; s.spec = .3; s.sss = .1; s.rim = .15;
   } else if (kind == 5) {
     float br = vn(vec3(p.x * .4, p.y * 40., p.z * 40.));
-    s.col *= .92 + .12 * br; s.rough = clamp(s.rough + (big - .5) * .1, .22, 1.);
-    s.col = mix(s.col, vec3(.78, .8, .84), .3); s.metal = min(s.metal, .55); s.spec = .8;
+    float sm = fbm(p * 1.3), scr = smoothstep(.84, .95, vn(vec3(p.x * 1.1 + p.y * 3., p.y * 30., p.z * 30.)));
+    s.col *= .92 + .12 * br; s.rough = clamp(s.rough + (sm - .45) * .3 + scr * .15, .12, 1.); h = br * .12 + scr * .1;
+    s.col = mix(s.col, vec3(.8, .82, .85), .22) * mix(.72, 1., smoothstep(.3, .95, s.ao)); s.metal = min(s.metal, .72); s.spec = .8;
   } else if (kind == 6) {
     float hole = 1. - smoothstep(.08, .18, cells(p * 3.).x), g = vn(p * 9.);
-    s.col *= (.82 + .3 * g) * (1. - hole * .5); h = -hole * .6 + g * .3; s.rough = .9;
+    vec2 gr = cells(p * 5. + 3.); float len = smoothstep(.72, .84, vn(vec3(p.x * 6., p.y * 1.3, p.z * 1.3) + 9.));
+    s.col *= (.78 + .3 * g) * (.84 + .32 * gr.y) * (1. - hole * .62); s.col = mix(s.col, s.col * vec3(.34, .24, .17), len * .8); h = -hole * .8 + g * .3 - len * .7; s.rough = .9;
   } else if (kind == 7) {
     float brown = fbm(p * .8), pore = 1. - smoothstep(.05, .14, cells(p * 4.).x);
     s.col = mix(s.col * 1.08, s.col * vec3(.66, .46, .3), smoothstep(.35, .75, brown)) * (1. - pore * .25);
@@ -172,13 +184,15 @@ float prop(inout Surf s, vec4 m, vec3 obj, vec3 n) {
   } else if (kind == 9) {
     float g = vn(p * 6.), g2 = vn(p * 19.);
     s.col *= .78 + .28 * g + .12 * (big - .5); s.col = mix(s.col, s.col * 1.25, smoothstep(.8, .88, g2) * .6); h = g * .5 + g2 * .3; s.rough = .92;
+    // terre des grandes pièces : brindilles prises dedans, petits cailloux
+    if (abs(m.y - .6) < .01) { s.col = mix(s.col, vec3(.16, .092, .046) * (.7 + .6 * g), .7); float a = floor(vn(p * .7) * 6.) * .6; vec2 u = uv; float f = smoothstep(.66, .82, vn(vec3(dot(u, vec2(cos(a), sin(a))) * 2.4, 3., dot(u, vec2(-sin(a), cos(a))) * 22.))); vec2 c = cells(p * 3.); float b = (1. - smoothstep(.16, .26, c.x)) * step(.74, c.y); s.col = mix(s.col, vec3(.34, .18, .07), f * .6); s.col = mix(s.col, mix(vec3(.3, .26, .2), vec3(.46, .37, .25), fract(c.y * 9.)), b); h += f * .6 + b * .9; }
   } else if (kind == 10) {
     float f = vn(vec3(p.x * 30., p.y * 3., p.z * 30.)) * .5 + vn(p * 12.) * .5;
     s.col *= .94 + .08 * f; h = f * .15; s.rough = .85; s.sss = .1;
   } else if (kind == 11) { s.col *= .97 + .05 * big; s.spec = .55; s.coat = .25; }
   else if (kind == 12) {
-    float vein = 1. - smoothstep(0., .05, abs(fract(uv.x * 2. + abs(uv.y) * 1.2) - .5));
-    s.col *= .88 + .2 * big; s.col = mix(s.col, s.col * 1.35, vein * .6); h = vein * .3; s.sss = .5;
+    float vein = 1. - smoothstep(0., .05, abs(fract(uv.x * 2. + abs(uv.y) * 1.2) - .5)), net = 1. - smoothstep(.05, .16, cells(p * 5.).x), blot = smoothstep(.5, .72, fbm(p * .8 + 3.));
+    s.col *= .84 + .3 * big; s.col = mix(s.col, s.col * vec3(.5, .34, .24), blot * .65); s.col = mix(s.col, s.col * 1.4, vein * .6); h = vein * .5 + net * .12 + big * .3; s.sss = .5;
   } else if (kind == 13) {
     float c = cells(p * 6.).x, f = h31(floor(p * 6. + .5));
     s.col *= .92 + .1 * f; h = (1. - c) * .6; s.rough = .25 + .3 * f; s.spec = .8; s.sss = .3;

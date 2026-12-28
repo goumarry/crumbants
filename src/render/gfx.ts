@@ -5,9 +5,10 @@
 import * as THREE from 'three';
 import { mulberry } from '../core/math';
 import { BUMP, COLOR, LIGHT, NOISE, PROP } from './glsl';
+import { Post } from './post';
 
 export type Quality = 0 | 1 | 2;
-export const gfx = { quality: 1 as Quality };
+export const gfx = { quality: 1 as Quality, slice: false, cap: -1 }; // slice : la caméra regarde une galerie en coupe · cap : gâteau dans lequel elle se trouve, ou -1
 
 const SUN_YAW = (-52 * Math.PI) / 180, SUN_PITCH = (44 * Math.PI) / 180;
 export const SUN_DIR = new THREE.Vector3(Math.sin(SUN_YAW) * Math.cos(SUN_PITCH), Math.sin(SUN_PITCH), Math.cos(SUN_YAW) * Math.cos(SUN_PITCH));
@@ -20,7 +21,7 @@ const shadowTarget = (n: number) => {
 
 // uniformes partagés par référence entre tous les matériaux
 export const U = {
-  uTime: { value: 0 },
+  uTime: { value: 0 }, uDusk: { value: 0 },
   uSunDir: { value: SUN_DIR },
   uSunCol: { value: new THREE.Vector3(1.0, 0.93, 0.8).multiplyScalar(1.4) },
   uLampPos: { value: new THREE.Vector3() }, uLampCol: { value: new THREE.Vector3() },
@@ -30,8 +31,15 @@ export const U = {
   uShadowA: { value: null as THREE.DepthTexture | null }, uShadowB: { value: null as THREE.DepthTexture | null },
   uShadowMA: { value: new THREE.Matrix4() }, uShadowMB: { value: new THREE.Matrix4() }, uShadowT: { value: new THREE.Vector4() },
   uPlayer: { value: new THREE.Vector3(0, -100, 0) },
+  // découpe : ce qui cache la fourmi s'efface en rond autour d'elle (centre, rayon) ; plan où elle est posée (normale, seuil)
+  uCap: { value: new THREE.Vector4() }, // la fourmi, et l'ouverture du halo quand la caméra est dans la pâte
+  uCut: { value: new THREE.Vector4() }, uCutN: { value: new THREE.Vector4(0, 1, 0, -99) }, uLay: { value: new THREE.Vector4() }, // uLay : l'herbe se tasse entre la caméra et elle
   uGround: { value: null as THREE.Texture | null }, uOcc: { value: null as THREE.Texture | null }, uGroundRect: { value: new THREE.Vector4(0, 0, 1, 1) }, // ombre de contact du décor, cases bâties
 };
+
+// l'heure qu'il est : plein soleil, fin d'après-midi, puis ciel rouge quand Arachna descend
+const NOON = new THREE.Vector3(1.0, 0.93, 0.8).multiplyScalar(1.4), EVE = new THREE.Vector3(1.0, 0.44, 0.2).multiplyScalar(1.25);
+export function setDusk(k: number) { U.uDusk.value = k; U.uSunCol.value.lerpVectors(NOON, EVE, Math.min(1, k * 1.1)); }
 
 // ───── Matériaux ─────
 export interface SurfOpts {
@@ -43,9 +51,20 @@ export interface SurfOpts {
   uniforms?: Record<string, THREE.IUniform>;
   side?: THREE.Side; transparent?: boolean; additive?: boolean; depthTest?: boolean; depthWrite?: boolean;
   vlit?: boolean;             // éclairage disponible dans le code des sommets
+  cut?: boolean;              // peut cacher la fourmi : se perce autour d'elle
   unlit?: boolean; defines?: Record<string, string | number>; order?: number; offset?: number;
 }
 const all = new Set<THREE.ShaderMaterial>();
+// Même calcul que CameraRig.cutAt : ce que la souris vise est ce que l'on voit.
+export const CUT = /* glsl */`
+uniform vec4 uCut, uCutN;
+float cutAt(vec3 p) {
+  if (uCut.w <= 0.) return 0.;
+  vec3 a = uCut.xyz - cameraPosition, q = p - cameraPosition; float L = length(a); a /= L; float t = dot(q, a);
+  if (t > L - .45 || dot(p - uCut.xyz, uCutN.xyz) < uCutN.w) return 0.;
+  return (1. - smoothstep(.74, 1., length(q - a * t) / max(t, .02) * L / uCut.w)) * smoothstep(L - .45, L - .8, t);
+}
+`;
 
 function vertex(o: SurfOpts, depth: boolean) {
   return /* glsl */`
@@ -80,7 +99,7 @@ export function surf(o: SurfOpts): THREE.ShaderMaterial {
     vertexShader: vertex(o, false),
     fragmentShader: /* glsl */`
 precision highp float; precision highp int;
-${NOISE}${COLOR}${LIGHT}${BUMP}${PROP}
+${NOISE}${COLOR}${LIGHT}${BUMP}${PROP}${o.cut ? CUT : ''}
 #define VARY in
 uniform vec3 uPlayer;
 ${o.decl ?? ''}
@@ -88,13 +107,15 @@ ${o.fdecl ?? ''}
 in vec3 W; in vec3 vN;
 layout(location = 0) out vec4 outC;
 void main() {
+  float ink = 1., alpha = 1.;
+  ${!o.cut ? '' : `float hole = cutAt(W); if (hole > 0.) { ${o.transparent ? 'if (hole > .98) discard;' : 'if (hole > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * .98 + .01) discard; ink = 0.;'} }`}
   vec3 G = normalize(vN); if (!gl_FrontFacing) G = -G;
-  vec3 N = G; float ink = 1., alpha = 1.;
+  vec3 N = G;
   Surf s = surf(vec3(.8), .6);
   { ${o.frag}
   }
   vec3 outL = ${o.unlit ? 's.col' : 'lit(s, N, G, W)'};
-  outC = vec4(${o.additive ? 'outL' : 'grade(outL)'}, ${o.transparent || o.additive ? 'alpha' : 'ink'});
+  outC = vec4(${o.additive ? 'outL' : 'grade(outL)'}, ${o.transparent || o.additive ? (o.cut ? 'alpha * (1. - hole)' : 'alpha') : 'ink'});
 }`,
   });
   if (o.offset) { m.polygonOffset = true; m.polygonOffsetFactor = m.polygonOffsetUnits = o.offset; }
@@ -125,12 +146,13 @@ export const PROP_OPTS: SurfOpts = {
   vdecl: 'in vec2 mat; uniform sampler2D uMats;',
   vert: `int id = int(mat.x + .5); vAO = mat.y; vO = P; vON = N;
     vC = texelFetch(uMats, ivec2(id, 0), 0); vM0 = texelFetch(uMats, ivec2(id, 1), 0); vM1 = texelFetch(uMats, ivec2(id, 2), 0);`,
-  frag: `s.col = vC.rgb; s.rough = vM0.x; s.metal = vM0.y; s.ao = vAO; s.glow = vC.rgb * vC.a * .8;
+  frag: `s.col = vC.rgb; s.rough = vM0.x; s.metal = vM0.y; s.ao = vAO; s.glow = vC.rgb * vC.a * .8; s.col *= mix(vec3(.8, .68, .6), vec3(1.), smoothstep(.3, .9, vAO)); // creux légèrement réchauffés
     N = bump(N, W, prop(s, vec4(vM1.x, vM1.y, vM1.z, 0.), vO, normalize(vON)));`,
-  side: THREE.DoubleSide,
+  side: THREE.DoubleSide, cut: true,
 };
-let _prop: THREE.ShaderMaterial | null = null, _depth: THREE.ShaderMaterial | null = null;
+let _prop: THREE.ShaderMaterial | null = null, _solid: THREE.ShaderMaterial | null = null, _depth: THREE.ShaderMaterial | null = null;
 export const propMat = () => (_prop ??= surf(PROP_OPTS));
+export const solidMat = () => (_solid ??= surf({ ...PROP_OPTS, cut: false })); // le nid et les grottes : jamais percés
 export const plainDepth = () => (_depth ??= depthOf());
 
 // verre : teinte dans l'épaisseur, reflets, liseré de Fresnel
@@ -138,7 +160,7 @@ let _glass: THREE.ShaderMaterial | null = null;
 export const glassMat = () => (_glass ??= surf({
   transparent: true, depthWrite: false,
   decl: 'VARY vec4 vC;', vdecl: 'in vec2 mat; uniform sampler2D uMats;', vert: 'vC = texelFetch(uMats, ivec2(int(mat.x + .5), 0), 0);',
-  frag: GLASS_FRAG('vC.rgb', 'dot(vC.rgb, vec3(.33)) < .3 ? .82 : .06'), unlit: true,
+  cut: true, frag: GLASS_FRAG('vC.rgb', 'dot(vC.rgb, vec3(.33)) < .3 ? .82 : .06'), unlit: true,
 }));
 export function GLASS_FRAG(tint: string, base: string) {
   return `vec3 E = cameraPosition - W; float dist = length(E); vec3 V = E / dist; float nv = clamp(dot(N, V), 0., 1.), fr = pow(1. - nv, 4.);
@@ -167,10 +189,8 @@ export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.08, 2600);
-  readonly noInk = { value: 0 };
+  readonly post = new Post(U.uDusk);
   private target!: THREE.WebGLRenderTarget;
-  private readonly quad: THREE.Mesh; private readonly quadScene = new THREE.Scene(); private readonly quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly post: THREE.ShaderMaterial;
   private smA!: THREE.WebGLRenderTarget; private smB!: THREE.WebGLRenderTarget;
   private readonly camA = new THREE.OrthographicCamera(); private readonly camB = new THREE.OrthographicCamera();
   private readonly shadowScene = new THREE.Scene();
@@ -185,44 +205,12 @@ export class Engine {
     r.outputColorSpace = THREE.LinearSRGBColorSpace;  // les couleurs sortent déjà prêtes des shaders
     this.scene.matrixWorldAutoUpdate = true;
     U.uNoise.value = noiseTexture();
-    this.post = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-      uniforms: { tC: { value: null }, tD: { value: null }, px: { value: new THREE.Vector2() }, nf: { value: new THREE.Vector2() }, fade: { value: 0 }, noInk: this.noInk },
-      defines: { QUALITY: gfx.quality },
-      vertexShader: 'out vec2 uv0; void main() { uv0 = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }',
-      // contour « encre » (sauts de profondeur, plis marqués), netteté, vignette
-      fragmentShader: /* glsl */`precision highp float; uniform sampler2D tC, tD; uniform vec2 px, nf; uniform float noInk; in vec2 uv0; out vec4 o;
-        float iz(vec2 uv) { float z = textureLod(tD, uv, 0.).r; return (z * (nf.x - nf.y) + nf.y) / (nf.x * nf.y); } // 1 / distance : linéaire sur un plan
-        void main() {
-          vec4 c4 = textureLod(tC, uv0, 0.); vec3 c = c4.rgb;
-          vec3 cn = textureLod(tC, uv0 + vec2(0., px.y), 0.).rgb, cs = textureLod(tC, uv0 - vec2(0., px.y), 0.).rgb, ce = textureLod(tC, uv0 + vec2(px.x, 0.), 0.).rgb, cw = textureLod(tC, uv0 - vec2(px.x, 0.), 0.).rgb;
-          #if QUALITY > 0
-          float i0 = iz(uv0), n = iz(uv0 + vec2(0., px.y)), s = iz(uv0 - vec2(0., px.y)), e = iz(uv0 + vec2(px.x, 0.)), w = iz(uv0 - vec2(px.x, 0.)), d0 = 1. / i0;
-          // écart au plan tangent : nul sur toute surface plane, même rasante ; positif sur le bord avant d'un objet
-          float dv = max(2. * i0 - n - s, 2. * i0 - e - w) * d0;
-          float edge = smoothstep(.018, .06, dv) * .85;
-          float a = min(c4.a, min(min(textureLod(tC, uv0 + vec2(0., px.y), 0.).a, textureLod(tC, uv0 - vec2(0., px.y), 0.).a), min(textureLod(tC, uv0 + vec2(px.x, 0.), 0.).a, textureLod(tC, uv0 - vec2(px.x, 0.), 0.).a)));
-          edge *= smoothstep(.75, 1., a) * (1. - smoothstep(50., 115., d0)) * (1. - noInk);
-          #endif
-          vec3 mn = min(c, min(min(cn, cs), min(ce, cw))), mx = max(c, max(max(cn, cs), max(ce, cw)));
-          vec3 k = -sqrt(clamp(min(mn, 1. - mx) / max(mx, 1e-3), 0., 1.)) * .09;
-          c = clamp((c + (cn + cs + ce + cw) * k) / (1. + 4. * k), 0., 1.);
-          #if QUALITY > 0
-          c = mix(c, c * vec3(.42, .3, .24), edge);
-          #endif
-          vec2 q = uv0 - .5; c *= 1. - .2 * smoothstep(.25, .85, dot(q, q) * 2.2);
-          o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255., 1.);
-        }`,
-    });
-    this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)), this.post);
-    this.quad.frustumCulled = false; this.quadScene.add(this.quad);
     this.shadowScene.matrixWorldAutoUpdate = false;
     this.applyQuality();
   }
 
   applyQuality() {
     const q = gfx.quality;
-    this.post.defines.QUALITY = q; this.post.needsUpdate = true;
     this.smA?.dispose(); this.smB?.dispose();
     this.smA = shadowTarget(q === 0 ? 1024 : 2048); this.smB = shadowTarget(q === 0 ? 512 : 1024);
     U.uShadowA.value = this.smA.depthTexture; U.uShadowB.value = this.smB.depthTexture;
@@ -235,7 +223,7 @@ export class Engine {
 
   resize() {
     const w = innerWidth, h = innerHeight, r = this.renderer;
-    const max = gfx.quality === 2 ? 1.75 : gfx.quality === 1 ? 1.25 : 1;
+    const max = gfx.quality === 2 ? 1.75 : gfx.quality === 1 ? 1.25 : document.documentElement.classList.contains('touch') ? 1.4 : 1; // un téléphone a de tout petits pixels
     r.setPixelRatio(Math.min(devicePixelRatio, max) * this.scale);
     r.setSize(w, h, false);
     const s = r.getDrawingBufferSize(new THREE.Vector2());
@@ -243,7 +231,7 @@ export class Engine {
     this.target = new THREE.WebGLRenderTarget(s.x, s.y, {
       samples: gfx.quality === 0 ? 2 : 4, depthTexture: new THREE.DepthTexture(s.x, s.y, THREE.UnsignedIntType), minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
     });
-    this.post.uniforms.tC.value = this.target.texture; this.post.uniforms.tD.value = this.target.depthTexture; this.post.uniforms.px.value.set(1 / s.x, 1 / s.y);
+    this.post.resize(s.x, s.y, gfx.quality, this.target.texture, this.target.depthTexture!);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
@@ -286,9 +274,8 @@ export class Engine {
     }
     r.setRenderTarget(this.target); r.clear(true, true, false);
     r.render(this.scene, cam);
-    r.setRenderTarget(null);
-    this.post.uniforms.nf.value.set(cam.near, cam.far);
-    r.render(this.quadScene, this.quadCam);
+    this.post.glow = 0.07 + Math.max(0.36 * U.uDusk.value, 0.1 * Math.min(1, U.uLampCol.value.x));
+    this.post.render(r, cam, this.camera.position.distanceTo(focus));
   }
 }
 

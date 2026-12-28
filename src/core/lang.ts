@@ -16,8 +16,9 @@ const listeners: (() => void)[] = [];
 export const lang = () => code;
 export const onLang = (f: () => void) => { listeners.push(f); };
 
-export function defaultLang(): LangCode {
-  const l = (globalThis.navigator?.language ?? 'en').slice(0, 2).toLowerCase();
+// langue du site qui nous héberge, sinon celle du navigateur ; anglais par défaut
+export function defaultLang(site = ''): LangCode {
+  const l = (site || (globalThis.navigator?.language ?? 'en')).slice(0, 2).toLowerCase();
   return (CODES as string[]).includes(l) ? (l as LangCode) : 'en';
 }
 
@@ -63,11 +64,11 @@ export function fmt(n: number): string {
   const neg = n < 0;
   n = Math.abs(n);
   let s: string;
-  if (n < 1000) s = n < 10 && n % 1 > 1e-9 ? num(n, 1) : String(Math.floor(n));
+  if (n < 1000) s = n < 10 && n % 1 > 1e-9 ? num(n, 1, true) : String(Math.floor(n));
   else {
     let i = 0;
     while (n >= 999.5 && i < SUF.length - 1) { n /= 1000; i++; }
-    s = num(n, n < 10 ? 2 : n < 100 ? 1 : 0) + (i === 3 ? billion() : SUF[i]);
+    s = num(n, n < 10 ? 2 : n < 100 ? 1 : 0, true) + (i === 3 ? billion() : SUF[i]);
   }
   return (neg ? '-' : '') + s;
 }

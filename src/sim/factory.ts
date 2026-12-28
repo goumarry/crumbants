@@ -3,10 +3,10 @@
 // roues à fourmi (électricité), entrepôts, et la chaîne d'usines
 // compacteur → four → décorateur.
 // ─────────────────────────────────────────────────────────────
-import { BATCH, BUILDINGS, BUILD_ORDER, CAKE_POS, CAKE_R, CLEAR_R, CRANE_MIN_GAP, FX, HARV_PACKETS, MANAGER, NB_CAKES, NEST, NEST_DOCKS, NEST_KEEP_R, POWER_R, RECIPES, STORE_MAX, STORE_PACK_FRAC, STORE_PACK_MIN, STORE_RATE, valueMultOf, type BuildType, type ItemType } from '../core/cfg';
+import { BATCH, BEES, BUILDINGS, BUILD_ORDER, BURROWS, BURROW_KEEP_R, CAKE_POS, CAKE_R, CAVE, CLEAR_R, CRANE_MIN_GAP, FX, HARV_PACKETS, MANAGER, NB_CAKES, NEST, NEST_DOCKS, NEST_KEEP_R, POWER_R, RECIPES, STORE_MAX, STORE_PACK_FRAC, STORE_PACK_MIN, STORE_RATE, valueMultOf, type BuildType, type ItemType } from '../core/cfg';
 import { PI, v3, type V3 } from '../core/math';
 import { F, T } from '../core/lang';
-import type { GameState } from './game';
+import type { GameState, Player } from './game';
 import type { CakeSim } from './gallery';
 import type { Worker } from './workers';
 import { PLATE_OUTER_R, clearDist, edgeDist, props } from './terrain';
@@ -24,14 +24,14 @@ export class Item {
 }
 
 export const isBig = (t: BuildType) => t === 'store' || t === 'comp' || t === 'oven' || t === 'deco';
-export const sizeOf = (t: BuildType) => (isBig(t) ? 3 : t === 'wheel' || t === 'harv' ? 2 : 1);
+export const sizeOf = (t: BuildType) => (isBig(t) ? 3 : t === 'wheel' || t === 'harv' || t === 'cream' ? 2 : 1);
 const loOf = (size: number) => (size === 3 ? -1 : 0);
 export const centerOff = (t: BuildType) => (sizeOf(t) === 2 ? 0.5 : 0);
 export const hasInputs = (t: BuildType) => t === 'comp' || t === 'oven' || t === 'deco';
-export const hasOutput = (t: BuildType) => t !== 'wheel';
+export const hasOutput = (t: BuildType) => t !== 'wheel' && t !== 'cream';
 const needsPower = (t: BuildType) => t !== 'wheel';
 
-export type BState = 'ok' | 'idle' | 'blocked' | 'nopower';
+export type BState = 'ok' | 'idle' | 'blocked' | 'nopower' | 'webbed';
 export class Building {
   it: Item | null = null;                      // objet sur le tapis
   stock = 0;
@@ -44,6 +44,7 @@ export class Building {
   stamp = -1;
   anim = 0;
   powered = true; source = -1;
+  web = 0;                                     // englué par une tisseuse (secondes)
   aim: V3 | null = null;                       // grue : point visé (animation)
   outIt: Item | null = null; outP = 0;         // tapis de sortie intégré
   readonly size: number;
@@ -82,6 +83,7 @@ export class Factory {
   powerGen = 0;                  // change quand le réseau électrique change
   version = 0;                   // change quand un bâtiment est posé, retiré ou tourné
   readonly refunded: BuildType[] = [];
+  delivered = 0;                 // objets arrivés au nid par tapis
 
   constructor(private readonly g: GameState) {}
 
@@ -96,15 +98,17 @@ export class Factory {
   }
 
   countOf(t: BuildType) { let n = 0; for (const b of this.list) if (b.type === t) n++; return n; }
-  costOf(t: BuildType) { return Math.round(BUILDINGS[t].cost * BUILDINGS[t].growth ** this.countOf(t)); }
+  costOf(t: BuildType) { return Math.round(BUILDINGS[t].cost * BUILDINGS[t].growth ** this.countOf(t) * this.g.meta.costMul); }
   unlocked(t: BuildType) { return this.g.upg[BUILDINGS[t].req] >= 1; }
 
   // ───── Où peut-on construire ? ─────
-  reserved(x: number, z: number): 'dock' | 'nest' | 'desk' | 'prop' | null {
+  reserved(x: number, z: number): 'dock' | 'nest' | 'desk' | 'prop' | 'burrow' | null {
     const cx = x + 0.5, cz = z + 0.5;
     for (const d of NEST_DOCKS) if (d.x === x && d.z === z) return 'dock';
     if (Math.hypot(cx - NEST.x, cz - NEST.z) <= NEST_KEEP_R) return 'nest';
-    if (Math.abs(cx - MANAGER.x) < 2.6 && Math.abs(cz - (MANAGER.z + 0.6)) < 2.4) return 'desk';
+    if (Math.abs(cx - MANAGER.x) < 2.1 && cz > MANAGER.z - 1.4 && cz < MANAGER.z + 2.4) return 'desk';
+    if (BEES.some(b => Math.hypot(cx - b.x, cz - b.z) < 2.3)) return 'desk';
+    if (BURROWS.some(b => Math.hypot(cx - b.x, cz - b.z) <= BURROW_KEEP_R) || (cz > CAVE.z - 13 && Math.abs(cx - CAVE.x) < 15)) return 'burrow';
     return props.blocked(cx, cz, 0.5) ? 'prop' : null;
   }
   private placeOk(x: number, z: number) {
@@ -132,6 +136,7 @@ export class Factory {
     const b = new Building(this.nextId++, t, x, z, dir & 3);
     this.add(b);
     this.recomputePower();
+    this.g.meta.count('built', 1);
     this.g.emit({ type: 'built', text: t, pos: v3(b.cx, 0, b.cz), value: cost });
     if (t === 'belt') this.snapDocks();
     return null;
@@ -144,7 +149,7 @@ export class Factory {
   demolish(x: number, z: number): number {
     const b = this.at(x, z);
     if (!b) return 0;
-    const refund = Math.round(BUILDINGS[b.type].cost * BUILDINGS[b.type].growth ** (this.countOf(b.type) - 1) * 0.5);
+    const refund = Math.round(BUILDINGS[b.type].cost * BUILDINGS[b.type].growth ** (this.countOf(b.type) - 1) * 0.5 * this.g.meta.costMul);
     this.version++;
     this.list.splice(this.list.indexOf(b), 1);
     for (const [cx, cz] of Factory.cells(b.x, b.z, b.size)) this.grid.delete(key(cx, cz));
@@ -223,6 +228,7 @@ export class Factory {
       // le guichet n'accepte que ce qui arrive de face
       for (const d of NEST_DOCKS) if (d.x === x && d.z === z && fx === x + d.ox && fz === z + d.oz) {
         const v = this.g.sellItem(item.t, item.q, valueMultOf(item.c + 1), 'belts');
+        this.delivered++; if (item.t === 'royal') this.g.meta.count('sold', item.q);
         this.g.emit({ type: 'beltSold', value: v, text: item.t, cake: item.c, pos: v3(x + 0.5, 1, z + 0.5) });
         return true;
       }
@@ -266,7 +272,7 @@ export class Factory {
   // ───── Pas de simulation ─────
   tick(dt: number) {
     this.tickN++;
-    const u = this.g.upg, belt = FX.belt(u.oil), fac = FX.factory(u.chefs), rate = FX.hRate(u.turbo), range = FX.hRange(u.turbo), L = this.list;
+    const u = this.g.upg, M = this.g.meta, belt = FX.belt(u.oil) * M.mod('belt'), fac = FX.factory(u.chefs) * M.mod('factory'), rate = FX.hRate(u.turbo), range = FX.hRange(u.turbo), L = this.list;
     for (let n = 0; n < L.length; n++) {
       const b = L[n];
       if (b.it) { b.it.px = b.it.x; b.it.pz = b.it.z; }
@@ -274,11 +280,13 @@ export class Factory {
     }
     for (let n = 0; n < L.length; n++) {
       const b = L[n];
+      if (b.web > 0) { b.web -= dt; b.state = 'webbed'; if (b.web <= 0) { b.web = 0; b.state = 'ok'; this.g.emit({ type: 'unwebbed', n: b.id, pos: v3(b.cx, 1, b.cz) }); } continue; }
       switch (b.type) {
         case 'belt': this.tickBelt(b, dt, belt); break;
         case 'harv': this.tickHarv(b, dt, rate, range); this.tickOut(b, dt, belt); break;
         case 'store': this.tickStore(b, dt); this.tickOut(b, dt, belt); break;
         case 'wheel': break;
+        case 'cream': if (b.powered) this.g.war.fire(b, dt); else b.state = 'nopower'; break;
         default: this.tickFactory(b, dt, fac); this.tickOut(b, dt, belt);
       }
     }
@@ -405,6 +413,7 @@ export class Factory {
       b.anim = Math.min(1, b.anim + dt * 4);
       if (b.timer <= 0) {
         const it = new Item(r.outp, b.batch, b.batchC);
+        if (r.outp === 'royal') this.g.meta.count('royal', b.batch);
         b.batch = 0;
         this.g.emit({ type: 'produced', text: r.outp, pos: v3(b.cx, 1.5, b.cz) });
         if (!this.push(b, it)) { b.out = it; b.state = 'blocked'; }
@@ -443,8 +452,13 @@ export class Factory {
   storeNear(x: number, z: number) {
     return this.list.find(b => b.type === 'store' && Math.abs(b.cx - x) < 2.3 && Math.abs(b.cz - z) < 2.3 && b.stock < STORE_MAX) ?? null;
   }
-  playerDeposit(b: Building): number {
-    const p = this.g.player;
+  // machine engluée la plus proche (guerrières et joueuse la libèrent)
+  webbed(p: { x: number; z: number }, r: number): Building | null {
+    let best: Building | null = null;
+    for (const b of this.list) if (b.web > 0) { const d = Math.hypot(b.cx - p.x, b.cz - p.z); if (d < r) { r = d; best = b; } }
+    return best;
+  }
+  playerDeposit(b: Building, p: Player = this.g.player): number {
     let left = Math.floor(Math.min(p.bag, STORE_MAX - b.stock)), q = 0;
     for (let c = 0; c < NB_CAKES && left > 0; c++) {
       const t = Math.min(left, p.bagC[c]);
@@ -459,19 +473,39 @@ export class Factory {
     return q;
   }
 
-  clear() { this.list.length = this.refunded.length = 0; this.grid.clear(); this.version++; this.powerGen++; }
+  // un coup de mandibule dans la toile
+  tear(b: Building) { if (b.web > 0) b.web = Math.max(0.01, b.web - 9); }
+  // coop : reprend le plan de l'hôte, en gardant les bâtiments inchangés (pas de saut des objets en route)
+  mirror(rows: number[][], ids: number[]) {
+    const old = new Map(this.list.map(b => [`${b.type}/${b.x}/${b.z}`, b])), same = rows.length === this.list.length && this.list.every((b, i) => BUILD_ORDER[rows[i][0]] === b.type && rows[i][1] === b.x && rows[i][2] === b.z && b.id === ids[i]);
+    if (same) { let turned = false; this.list.forEach((b, i) => { if (b.dir !== rows[i][3]) { b.dir = rows[i][3]; turned = true; } }); if (turned) this.version++; return; }
+    this.list.length = 0; this.grid.clear();
+    rows.forEach((a, i) => {
+      const type = BUILD_ORDER[a[0]], was = old.get(`${type}/${a[1]}/${a[2]}`), b = was && was.id === ids[i] ? was : new Building(ids[i], type, a[1], a[2], a[3] & 3);
+      b.dir = a[3] & 3; if (was && b !== was) { b.it = was.it; b.outIt = was.outIt; b.outP = was.outP; }
+      this.add(b); this.nextId = Math.max(this.nextId, ids[i] + 1);
+    });
+    this.recomputePower();
+  }
+  setStock(b: Building, q: number[]) { for (let c = 0; c < NB_CAKES; c++) b.stockC[c] = q[c] ?? 0; addStock(b, 0, 0); }
+
+  clear() { this.delivered = 0; this.list.length = this.refunded.length = 0; this.grid.clear(); this.version++; this.powerGen++; }
 
   // ───── Sauvegarde : [type, x, z, dir, stock gâteau 1 … 6] ─────
   serialize(): number[][] {
     return this.list.map(b => [BUILD_ORDER.indexOf(b.type), b.x, b.z, b.dir, ...(b.stock > 0 ? b.stockC.map(Math.round) : [])]);
   }
-  restore(rows: number[][]) {
+  // old : partie d'avant le recul de la galette de 3 cases
+  restore(rows: number[][], old = false) {
+    const reach = CAKE_R + FX.hRange(this.g.upg.turbo) + 0.5, K = CAKE_POS[0], sum = new Map<BuildType, number>();
     for (const a of rows) {
       const type = BUILD_ORDER[a[0]];
       if (!type) continue;
-      // plus la place (objet du décor déplacé…) : remboursé
-      if (!this.canPlace(type, a[1], a[2])) { this.g.money += this.costOf(type); this.refunded.push(type); continue; }
-      const b = new Building(this.nextId++, type, a[1], a[2], a[3] & 3);
+      const b = new Building(this.nextId++, type, a[1], a[2], a[3] & 3), [mx, mz] = b.mast(), n = sum.get(type) ?? 0; sum.set(type, n + 1);
+      // plus la place (objet du décor déplacé…), ou grue que la galette a quittée : remboursé au prix payé
+      if (!this.canPlace(type, a[1], a[2]) || (old && type === 'harv' && Math.hypot(mx, mz) <= reach && Math.hypot(mx - K.x, mz - K.z) > reach)) {
+        this.g.money += Math.round(BUILDINGS[type].cost * BUILDINGS[type].growth ** n * this.g.meta.costMul); this.refunded.push(type); continue;
+      }
       for (let c = 0; c < NB_CAKES; c++) if (a[4 + c]) addStock(b, c, a[4 + c]);
       this.add(b);
     }

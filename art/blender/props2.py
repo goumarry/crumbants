@@ -2,13 +2,14 @@
 # 1 unité = 2 mm. Chaque objet est centré sur son origine, posé au sol (z = 0),
 # avec le nom attendu par Scripts/Render/PropsView.cs. Les noms de matériaux
 # pilotent les surfaces procédurales du jeu (Scripts/Render/MatLib.cs).
-# Lancer dans Blender (scène dédiée) : exec(open(r"...props2.py").read())
+# Sans interface : blender -b --factory-startup -P props2.py -- sortie.glb
 import bpy, bmesh, math, random
 from mathutils import Vector, Matrix, noise
 
 random.seed(11)
 SCENE = bpy.context.scene
-OUT = globals().get("OUT_PATH")
+import sys
+OUT = globals().get("OUT_PATH") or (sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None)
 
 def srgb(h):
     h = h.lstrip('#'); c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
@@ -214,6 +215,20 @@ def arc(cx, cy, r, a0, a1, n):
     return [(cx + r * math.cos(a0 + (a1 - a0) * i / n), cy + r * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
 
 # ═════════ FOURCHETTE (80 de long, couchée, dents vers +X) ═════════
+def pearls(half, top, x0, x1, xc):
+    """liseré de perles et médaillon en relief sur le manche d'un couvert."""
+    out = []
+    n = int((x1 - x0) / 0.95)
+    for i in range(n + 1):
+        x = x0 + (x1 - x0) * i / n
+        for sd in (-1, 1):
+            y = sd * max(0.3, half(x)); q = prim('uv_sphere', STEEL, radius=0.4, location=(x, y, top(x, y)), segments=8, ring_count=6); q.scale.z = 0.7; out.append(smooth(q))
+    m = prim('uv_sphere', STEEL, radius=1.0, location=(xc, 0, top(xc, 0) - 0.05), segments=24, ring_count=12); m.scale = (2.6, 1.35, 0.42); out.append(smooth(m))
+    for sd in (-1, 1):
+        for k in range(3):
+            q = prim('uv_sphere', STEEL, radius=1.0, location=(xc + 4 + k * 1.9, sd * (0.75 - 0.18 * k), top(xc + 4 + k * 1.9, 0) - 0.05), segments=12, ring_count=8, rotation=(0, 0, sd * 0.5)); q.scale = (1.15, 0.38, 0.3); out.append(smooth(q))
+    return out
+
 def fork():
     W = 5.2                       # demi-largeur de la tête
     wf = spline([(-40, 3.0), (-36, 3.7), (-28, 3.6), (-14, 2.6), (0, 1.5), (6, 1.35), (12, 2.4), (18, 4.4), (22, W)])
@@ -242,6 +257,7 @@ def fork():
     # tête légèrement creusée en travers
     deform(o, fz=lambda x, y: zc(x) + (0.035 * y * y if x > 14 else 0), fthick=thick)
     smooth(o)
+    o = join("fork", [o] + pearls(lambda x: wf(x) - 0.62, lambda x, y: zc(x) + 0.5 * thick(x) + 0.12, -38.4, -21, -34))
     ground(o)
     return o
 
@@ -263,8 +279,8 @@ def knife():
     mit.scale = (1.0, 4.7, 2.7)
     mod(mit, 'BEVEL', width=0.5, segments=3); smooth(mit); parts.append(mit)
     # lame de couteau de table : dos droit, tranchant qui remonte vers une pointe arrondie
-    n = 70
-    def edge_y(t): return -4.3 + 3.2 * t ** 2.4          # tranchant
+    n = 210
+    def edge_y(t): return -4.3 + 3.2 * t ** 2.4 + (0.42 * abs(math.sin(t * 58)) if 0.3 < t < 0.93 else 0)   # tranchant, cranté vers la pointe
     def back_y(t): return 3.9 - 0.9 * t ** 3              # dos
     top = [(-10 + 70 * i / n, back_y(i / n)) for i in range(n + 1)]
     tipc = arc(60, (back_y(1) + edge_y(1)) / 2, (back_y(1) - edge_y(1)) / 2, math.pi / 2, -math.pi / 2, 10)[1:-1]
@@ -346,7 +362,7 @@ def corkscrew_into(cork_o):
 def bottle():
     R = 17.6
     prof = [(0, 1.2), (R - 3, 0), (R - 0.6, 0.6), (R, 3), (R, 84), (R - 0.5, 90), (14.5, 100), (9, 112), (6.6, 122), (6.2, 136), (7.4, 137.5), (7.4, 141), (6.1, 142), (0, 142)]
-    glass = lathe("bottle_g", prof, BGLASS, seg=64, bands=[(26, 62, R - 1, R + 1, LABEL), (109, 118, 6.8, 11, LABEL)])
+    glass = lathe("bottle_g", prof[:4] + [(R, 25), (R + 0.12, 25.1), (R + 0.12, 62.9), (R, 63)] + prof[4:], BGLASS, seg=96, bands=[(25.05, 62.95, R - 1, R + 1, LABEL)])
     # fond creusé (piqûre)
     cider_prof = [(0, 2.2), (R - 1.6, 2.2), (R - 1.4, 2.6), (R - 1.4, 86), (R - 2.2, 91), (13.0, 99), (0, 99)]   # pleine jusqu'à l'épaule
     cid = lathe("bottle_c", cider_prof, CIDER, seg=48)
@@ -366,6 +382,16 @@ def bottle():
         bpy.ops.object.select_all(action='DESELECT'); w.select_set(True); bpy.context.view_layer.objects.active = w
         bpy.ops.object.convert(target='MESH'); wires.append(bpy.context.object)
     ring = prim('torus', STEEL, major_radius=7.55, minor_radius=0.3, location=(0, 0, 139.3)); wires.append(ring)
+    # habillage doré froissé du col, relief moulé sur l'épaule et au pied
+    FOIL = mat("Foil", "#d9a93f", 0.3, 0.9)
+    def foil(a, t):
+        z = 107 + 28.5 * t + (1.1 * math.sin(a * 6) * (1 - t)); rr = spline([(100, 14.5), (106, 11.6), (112, 9.0), (122, 6.65), (136, 6.25)])(z)
+        return (rr + 0.32 + 0.2 * math.sin(a * 13 + z * 0.4) * (0.4 + 0.6 * abs(math.sin(z * 0.21))), z)
+    wires.append(shell("foil", FOIL, 120, 40, foil))
+    for z, rr in ((22.0, R), (66.0, R), (86.5, R - 0.2)):
+        q = prim('torus', BGLASS, major_radius=rr, minor_radius=0.5, location=(0, 0, z), major_segments=72, minor_segments=8); wires.append(smooth(q))
+    for i in range(28):
+        a = 2 * math.pi * i / 28; q = prim('uv_sphere', BGLASS, radius=1.1, location=(math.cos(a) * R, math.sin(a) * R, 7.5), segments=8, ring_count=6); q.scale = (0.4, 0.8, 2.6); q.rotation_euler = (0, 0, a); wires.append(smooth(q))
     o = join("bottle", [glass, cid, ck, plate] + wires)
     ground(o); return o
 
@@ -521,19 +547,90 @@ def crown():
     o.rotation_euler = (math.radians(6), 0, 0); apply(o); ground(o); return o
 
 # ═════════ BOLÉE DE CIDRE (anse) ═════════
+def tube(name, pts, m, seg=12, sx=1.0):
+    """tuyau lisse passant par pts : (x, y, z, rayon)."""
+    c = bpy.data.curves.new(name, 'CURVE'); c.dimensions = '3D'
+    sp = c.splines.new('NURBS'); sp.points.add(len(pts) - 1)
+    for q, (x, y, z, r) in zip(sp.points, pts): q.co = (x, y, z, 1); q.radius = r
+    sp.use_endpoint_u = True; sp.order_u = 4; sp.resolution_u = 6
+    c.bevel_depth = 1.0; c.bevel_resolution = max(1, seg // 4); c.use_fill_caps = True
+    o = bpy.data.objects.new(name, c); SCENE.collection.objects.link(o); o.data.materials.append(m)
+    bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o
+    bpy.ops.object.convert(target='MESH'); return smooth(bpy.context.object)
+
+def shell(name, m, seg, rows, pos):
+    """nappe refermée en tour : pos(angle, t) → (rayon, z)."""
+    bm = bmesh.new(); R = []
+    for j in range(rows + 1):
+        R.append([])
+        for i in range(seg):
+            a = 2 * math.pi * i / seg; r, z = pos(a, j / rows)
+            R[-1].append(bm.verts.new((math.cos(a) * r, math.sin(a) * r, z)))
+    for u, v in zip(R, R[1:]):
+        for i in range(seg): bm.faces.new((u[i], u[(i + 1) % seg], v[(i + 1) % seg], v[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    o = link(me, name); o.data.materials.append(m); return smooth(o)
+
 def glass():
-    prof = [(0, 0.6), (9, 0), (10, 1), (10.5, 2.2), (14.5, 6), (16.6, 14), (17.2, 21.2), (16.4, 22), (15.8, 21), (15.3, 14), (13.3, 6.5), (0, 4.5)]
-    b = lathe("bolee", prof, CER, seg=72, bands=[(16.5, 18.5, 16.5, 17.5, PYEL)])
-    liq = lathe("bolee_cider", [(0, 4.6), (13.4, 6.8), (15.4, 14), (15.8, 17.8), (0, 17.8)], CIDER, seg=60)
-    # anse : tore coupé
-    h = prim('torus', CER, major_radius=5.0, minor_radius=1.3, location=(19.5, 0, 12.5), rotation=(math.pi / 2, 0, 0), major_segments=40, minor_segments=14)
-    smooth(h)
-    o = join("glass", [b, liq, h]); ground(o); return o
+    """bolée de grès tournée à la main : stries de tour, émail crème qui a coulé,
+    anse étirée, cidre et sa mousse, bâton de cannelle."""
+    out = spline([(0, 10.2), (1.4, 10.4), (2.6, 9.6), (3.6, 11.6), (7, 14.6), (12, 16.3), (17, 17.0), (21, 17.2), (22.2, 16.9)])
+    turn = lambda z: 0.09 * math.sin(z * 4.2) * min(1, max(0, (z - 4) / 3))
+    prof = [(0, 0.9), (8.6, 0.7), (9.4, 0.0)] + [(out(z) + turn(z) - 0.4 * min(1, max(0, (z - 17) / 1.5)), z) for z in [0.2 + 22 * i / 72 for i in range(73)]]   # le grès s'amincit sous l'émail : il ne le transperce jamais
+    prof += [(16.3, 22.55), (15.95, 22.6), (15.7, 22.3), (15.6, 20.8), (15.3, 19.4), (15.0, 15), (13.2, 7.4), (9, 4.8), (0, 4.4)]
+    b = lathe("bolee", prof, CER, seg=96)
+    GLZ = mat("Glaze", "#f3e3c3", 0.14)
+    def drip(a):                                   # bas de la coulure
+        return 14.6 + 1.1 * math.sin(a * 3 + 0.5) + 0.8 * math.sin(a * 7 + 2) - 3.4 * max(0, math.sin(a * 5 + 1.2)) ** 7 - 2.2 * max(0, math.sin(a * 8 + 4)) ** 9
+    def coat(a, t):                                # descend du bord intérieur, passe la lèvre, coule dehors
+        if t < 0.3:
+            k = t / 0.3; return (15.25 - 0.12 * (1 - k), 20.4 + 2.3 * k)
+        if t < 0.45:
+            k = (t - 0.3) / 0.15; q = math.pi * (1 - k); return (16.05 + 0.95 * math.cos(q), 22.55 + 0.62 * math.sin(q))
+        k = (t - 0.45) / 0.55; z = 22.4 + (drip(a) - 22.4) * k; e = 0.24 * (1 - max(0, (k - 0.86) / 0.14) ** 2) ** 0.5 + (0.16 * max(0, 1 - abs(k - 0.9) / 0.12))
+        return (out(z) + turn(z) * 0.4 + e - 0.03, z)
+    gz = shell("glaze", GLZ, 192, 40, coat)
+    liq = lathe("bolee_cider", [(0, 4.7), (12.8, 7.6), (14.85, 15), (15.1, 18.6), (0, 18.6)], CIDER, seg=72)
+    FOAM = mat("Foam", "#fff3d2", 0.7); extra = []
+    for i in range(110):
+        a = i * 2.399 + 0.3 * math.sin(i); r = 14.9 - abs(random.gauss(0, 1.5)); q = random.uniform(0.22, 0.75)
+        if i % 9 == 0: r = random.uniform(2, 11); q *= 0.55
+        f = prim('uv_sphere', FOAM, radius=q, location=(math.cos(a) * (r - q), math.sin(a) * (r - q), 18.6), segments=7, ring_count=4); f.scale.z = 0.6; extra.append(smooth(f))
+    # anse : une oreille étirée, plus épaisse aux attaches
+    h = tube("anse", [(15.6, 0, 18.6, 1.7), (18.5, 0, 19.6, 1.45), (23.6, 0, 19.4, 1.2), (26.2, 0, 14.8, 1.15), (24.4, 0, 9.4, 1.15), (19.8, 0, 6.6, 1.2), (15.4, 0, 7.6, 1.5), (13.4, 0, 8.6, 1.5)], CER, seg=16)
+    for v in h.data.vertices: v.co.y *= 1.25
+    CIN = mat("Cinnamon", "#7d4620", 0.75); st = []
+    for sd in (-1, 1):                             # écorce enroulée des deux côtés
+        bm = bmesh.new(); rows = []
+        for j in range(25):
+            z = 27.0 * j / 24; row = []
+            for i in range(26):
+                t = i / 25; a = t * 2.3 * math.pi; r = 1.25 * (1 - 0.62 * t) + 0.05 * math.sin(z * 1.7 + i)
+                row.append(bm.verts.new((sd * (1.12 - math.cos(a) * r), math.sin(a) * r, z)))
+            rows.append(row)
+        for u, v in zip(rows, rows[1:]):
+            for i in range(25): bm.faces.new((u[i], u[i + 1], v[i + 1], v[i]))
+        me = bpy.data.meshes.new("cin"); bm.to_mesh(me); bm.free(); o = link(me, "cin"); o.data.materials.append(CIN); mod(o, 'SOLIDIFY', thickness=0.22); smooth(o)
+        o.rotation_euler = (0.42, -0.5, 0.4); o.location = (3.5, -2.5, 7.4); st.append(o)
+    o = join("glass", [b, gz, liq, h] + extra + st); ground(o); return o
 
 # ═════════ POT DE CONFITURE (tissu vichy noué) ═════════
 def jar():
     R = 15.0
     gl = lathe("jar_g", [(0, 0.8), (R - 2, 0), (R, 1.8), (R + 0.4, 6), (R + 0.4, 22), (R - 1.4, 25.5), (R - 2.0, 26), (R - 2.0, 27.8), (R - 1.0, 28.2), (R - 1.0, 29.5), (0, 29.5)], JGLASS, seg=72, bands=[(9, 16, R, R + 1, LABEL)])
+    # losanges moulés dans le verre, morceaux de fraise, étiquette volante
+    dia = []
+    for i in range(30):
+        for z in (4.6, 24.0):
+            a = 2 * math.pi * (i + (0.5 if z > 10 else 0)) / 30; q = prim('uv_sphere', JGLASS, radius=1.25, location=(math.cos(a) * (R + 0.25), math.sin(a) * (R + 0.25), z), segments=8, ring_count=6); q.scale = (0.32, 0.95, 1.0); q.rotation_euler = (0, 0, a); dia.append(smooth(q))
+    FRU = mat("JamFruit", "#7a0d1c", 0.2)
+    for i in range(46):
+        a = i * 2.4; z = random.uniform(3, 19); q = prim('uv_sphere', FRU, radius=random.uniform(1.0, 2.1), location=(math.cos(a) * (R - 1.9), math.sin(a) * (R - 1.9), z), segments=10, ring_count=7); q.scale = (0.6, 1, 0.8); q.rotation_euler = (random.random(), random.random(), a); jitter(q, 0.25, 0.8); dia.append(smooth(q))
+    TAG = mat("Tag", "#e9d3a4", 0.85)
+    tg = outline_solid("tag", [(-3.2, -4.6), (3.2, -4.6), (3.2, 2.6), (1.4, 4.8), (-1.4, 4.8), (-3.2, 2.6)], 0.28, TAG, bevel=0.05); tg.rotation_euler = (math.pi / 2 - 0.12, 0, math.pi / 2 + 0.5); tg.location = (15.2 * math.cos(0.5), 15.2 * math.sin(0.5), 19.4); dia.append(tg)
+    ht = outline_solid("heart", [(1.6 * math.sin(t) ** 3, 1.3 * math.cos(t) - 0.5 * math.cos(2 * t) - 0.2 * math.cos(3 * t)) for t in [2 * math.pi * i / 40 for i in range(40)]], 0.2, TOWR, bevel=0.04); ht.rotation_euler = tg.rotation_euler; ht.location = (15.42 * math.cos(0.5), 15.42 * math.sin(0.5), 18.8); dia.append(ht)
+    dia.append(tube("fil", [(14.0, 5.5, 26.6, 0.18), (14.2, 6.6, 25.2, 0.18), (13.6, 7.2, 24.0, 0.18), (13.35, 7.35, 23.4, 0.18)], STRING, seg=8))
     jm = lathe("jam", [(0, 1.4), (R - 1.2, 1.4), (R - 0.6, 3), (R - 0.6, 20.5), (0, 21.5)], JAM, seg=60)
 
     # tissu : disque ondulé qui retombe sur le col
@@ -558,7 +655,9 @@ def jar():
     bow = []
     for s in (-1, 1):
         lp = prim('torus', STRING, major_radius=2.0, minor_radius=0.45, location=(14.6, s * 2.0, 26.8), rotation=(0, math.pi / 2, 0)); bow.append(lp)
-    o = join("jar", [gl, jm, cl, st] + bow); ground(o); return o
+    for s in (-1, 1): bow.append(tube("pan", [(14.4, s * 0.4, 26.8, 0.4), (15.3, s * 1.6, 25.6, 0.42), (15.6, s * 2.6, 23.4, 0.42), (15.9, s * 2.4, 21.0, 0.34)], STRING, seg=8))
+    nd = prim('uv_sphere', STRING, radius=0.95, location=(14.7, 0, 26.8), segments=12, ring_count=8); bow.append(smooth(nd))
+    o = join("jar", [gl, jm, cl, st] + dia + bow); ground(o); return o
 
 # ═════════ SERVIETTE PLIÉE (50 × 50) ═════════
 def napkin():
@@ -698,7 +797,11 @@ def sugar():
     parts = []
     for (x, y, z, rz, ry) in [(-3, 0, 0, 0.2, 0), (3.2, 1.2, 0, -0.3, 0), (0.6, -5.4, 0, 0.6, 0), (0.2, -1.0, 6.4, 0.9, 0.25)]:
         c = prim('cube', SUGAR, size=6.4, location=(x, y, z + 3.2)); c.rotation_euler = (0, ry, rz)
-        mod(c, 'BEVEL', width=0.5, segments=2); jitter(c, 0.0, 1); parts.append(c)
+        # arêtes effritées
+        mod(c, 'BEVEL', width=0.55, segments=4); mod(c, 'SUBSURF', levels=2, render_levels=2, subdivision_type='SIMPLE'); apply(c); jitter(c, 0.22, 1.7); jitter(c, 0.12, 4.1); parts.append(smooth(c))
+    for i in range(70):                            # grains tombés autour
+        a = i * 2.399; r = 7.5 + 5.5 * random.random() ** 2; q = random.uniform(0.14, 0.42) * (2.2 if i % 17 == 0 else 1)
+        g = prim('cube', SUGAR, size=q * 1.6, location=(math.cos(a) * r, math.sin(a) * r - 1.5, q * 0.7), rotation=(random.random(), random.random(), random.random() * 3)); parts.append(g)
     o = join("sugar", parts); ground(o); return o
 
 # ═════════ PANIER EN OSIER (110 × 115 × 84) ═════════
@@ -1044,6 +1147,7 @@ def spoon():
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     me = bpy.data.meshes.new("spoon"); bm.to_mesh(me); bm.free()
     o = link(me, "spoon"); o.data.materials.append(STEEL); smooth(o)
+    o = join("spoon", [o] + pearls(lambda x: hw(x) - 0.55, lambda x, y: hz(x) + T + 0.16, -39.6, -21, -34.5))
     apply(o); ground(o); return o
 
 def strawberry():
@@ -1097,9 +1201,9 @@ def dead_leaf():
         best = 0.0
         for k, (c, a) in enumerate(lob):
             c2 = c + (0.015 if side > 0 else -0.012) * (k % 2)
-            w = 0.075
+            w = 0.062
             best = max(best, a * math.exp(-((t - c2) / w) ** 2))
-        base = 0.42 + 0.58 * best
+        base = 0.32 + 0.68 * best
         return max(0.35, env * base)
     n = 220
     top = [(L * i / n, half(i / n, 1)) for i in range(1, n)]
@@ -1107,7 +1211,7 @@ def dead_leaf():
     o = outline_solid("leaf_dry", [(0.0, 0.0)] + top + [(L, 0.0)] + bot, 0.45, mat("LeafDry", "#c97b2c", 0.7), slices=0.8)
     def curl(x, y):
         t = x / L
-        return 0.02 * y * y * (1 + 0.8 * t) + 2.2 * (t - 0.45) ** 2 * 4 * 0.5 + 0.35 * math.sin(x * 0.3) + 0.6 * math.sin(t * math.pi) * 0.5
+        return 0.024 * y * y * (1 + 0.9 * t) + 0.5 * math.sin(x * 0.55 + (2.0 if y > 0 else 0.0)) * (abs(y) / 9) ** 2 + 2.2 * (t - 0.45) ** 2 * 4 * 0.5 + 0.35 * math.sin(x * 0.3) + 0.6 * math.sin(t * math.pi) * 0.5
     # nervures gravées : on creuse le dessus du limbe le long de la médiane et des secondaires
     sec = []
     for k, (c, a) in enumerate(lob):

@@ -32,8 +32,8 @@ onLang(() => {
 export function button(kind: 'gold' | 'green' | 'red' | 'cream', label: Kid, onClick: () => void, ico?: string, icoSize = 26): HTMLButtonElement {
   const b = el<'button'>(`button.btn.${kind}`, ico ? icon(ico, icoSize) : null, label);
   b.type = 'button';
-  b.addEventListener('pointerenter', () => { if (!b.disabled) play('jump', -18, 1.7); });
-  b.addEventListener('click', () => { b.blur(); onClick(); });
+  b.addEventListener('pointerenter', () => { if (!b.disabled) play('hover', -10); });
+  b.addEventListener('click', () => { b.blur(); play('click', -5); onClick(); });
   return b;
 }
 // n'écrit dans la page que ce qui change

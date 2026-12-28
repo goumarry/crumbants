@@ -11,17 +11,28 @@ export const CW = 78, OFF = 39, AREA = CW * CW, BLOCKS = AREA * LAYERS;
 export const NEST = { x: 0.5, z: 55.5 };
 // Guichets de livraison : seuls points où les tapis déposent (case, direction vers l'extérieur)
 export const NEST_DOCKS = [
-  { x: 0, z: 48, ox: 0, oz: -1 }, { x: 7, z: 55, ox: 1, oz: 0 },
-  { x: 0, z: 62, ox: 0, oz: 1 }, { x: -7, z: 55, ox: -1, oz: 0 },
+  { x: 0, z: 48, ox: 0, oz: -1 }, { x: 7, z: 55, ox: 1, oz: 0 }, { x: -7, z: 55, ox: -1, oz: 0 },
 ];
+// Terriers des araignées, au pied des hautes herbes : elles en sortent et y rentrent
+export const BURROWS = [{ x: -37, z: 54 }, { x: 38, z: 53 }];
+export const BURROW_KEEP_R = 5.8; // on n'y bâtit pas
+// La grotte d'Arachna, derrière la fourmilière (centre de la butte ; l'entrée regarde le nid)
+export const CAVE = { x: 0.5, z: 98 };
+export const GLADE = { x: 0.5, z: 82, r: 17 }; // la clairière devant elle, ouverte sur celle du nid
 export const NEST_KEEP_R = 6.6, NEST_SELL_R = 4.8;
-export const SPAWN = { x: 4, z: 46 };
+export const SPAWN = { x: 2.6, z: 43.4 };
 export const BLANKET = { x0: -222, x1: 201, z0: -320, z1: CAKE_R + 4.6 };
 export const CLOCHE_R = CAKE_R + 5;
 export const CAKE_POS = [
-  { x: 0, z: 0 }, { x: 119, z: -43 }, { x: 106, z: -175 }, { x: -29, z: -162 }, { x: -134, z: -77 }, { x: -140, z: -239 },
+  { x: 0, z: -3 }, { x: 119, z: -43 }, { x: 106, z: -175 }, { x: -29, z: -162 }, { x: -134, z: -77 }, { x: -140, z: -239 },
 ];
 export const NB_CAKES = CAKE_POS.length;
+// Les bourdons, un par gâteau, tournés vers le large. Celui du nid (0), devant à gauche, sert aussi la galette, juste à côté.
+export const BEES = [{ x: -7.5, z: 48.5, yaw: Math.PI }, ...CAKE_POS.slice(1).map(c => {
+  const dx = NEST.x - c.x, dz = NEST.z - c.z, l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l, r = CLOCHE_R + 4, s = 8;
+  return { x: c.x + ux * r + uz * s, z: c.z + uz * r - ux * s, yaw: Math.atan2(ux, uz) };
+})];
+export const BEE_TALK_R = 3.6;
 
 export const cpvOf = (n: number) => 60 * 2 ** Math.min(n - 1, 22);   // miettes par bloc
 export const valueMultOf = (n: number) => 2 ** (n - 1);               // valeur d'une miette
@@ -35,6 +46,7 @@ export const TICK = 1 / 20;
 
 // Effondrements
 export const SUPPORT = 4, RUBBLE_KEEP = 0.5, FALL_G = 32, STUN_ME = 1.6, STUN_WORKER = 3;
+export const RAGE_AT = 0.5, RAGE_LOOSE = 0.12; // part mangée qui enrage les ouvrières ; ce qu'un éboulis éparpille alors
 
 // Trouvailles rares (seulement en croquant à la main)
 export interface Drop { id: string; name: string; p: number; value: number }
@@ -42,7 +54,9 @@ export const DROPS: Drop[] = [
   { id: 'pepite', name: 'Pépite de chocolat', p: 1 / 300, value: 50 },
   { id: 'amande', name: 'Amande entière', p: 1 / 1500, value: 300 },
 ];
-export const TROPHY_BONUS = 0.1;
+export const TROPHY_BONUS = 0.1, PUB_STEP = 0.05;
+// part du gâteau mangée qui finit par trahir la fève : personne ne cherche pour rien
+export const SCENT = [0.08, 0.06, 0.15, 0.28, 0.36, 0.45];
 
 // Couleur des miettes de chaque gâteau : elle les suit partout
 export const CRUMB_COLORS = ['#e09a32', '#5b3020', '#f2768c', '#7fb84e', '#f4e04a', '#7a58c8'];
@@ -58,15 +72,24 @@ export const UPGRADES: Upgrade[] = [
   U('mach', 'Mâchoire nerveuse', 'Morsures plus rapides', 25, 1.9, 12),
   U('pattes', 'Pattes de sprinteuse', 'Vitesse de course', 30, 2.0, 10),
   U('recruit', 'Recruter une ouvrière', '+1 ouvrière', 60, 1.3, 60),
-  U('train', 'Entraîner les ouvrières', 'Ouvrières plus fortes', 300, 2.1, 20, 'recruit', '1 ouvrière'),
+  U('train', 'Entraîner les ouvrières', 'Ouvrières plus fortes', 300, 2.15, 20, 'recruit', '1 ouvrière'),
   U('eng', 'Ingénierie fourmi', 'Débloque tapis, grues, entrepôts et roues à fourmi', 400, 1, 1),
-  U('turbo', 'Grues turbo', '+50 % de cadence des grues, +1 de portée', 2500, 2.2, 15, 'eng', 'Ingénierie'),
+  U('turbo', 'Grues turbo', '+50 % de cadence des grues, +1 de portée', 2500, 2.25, 15, 'eng', 'Ingénierie'),
   U('oil', 'Tapis huilés', '+30 % de vitesse des tapis', 3000, 2.4, 8, 'eng', 'Ingénierie'),
   U('planComp', 'Plan : Compacteur', 'Débloque le compacteur', 4000, 1, 1, 'eng', 'Ingénierie'),
   U('planOven', 'Plan : Four', 'Débloque le four', 30000, 1, 1, 'planComp', 'Compacteur'),
   U('planDeco', 'Plan : Décorateur', 'Débloque le décorateur', 250000, 1, 1, 'planOven', 'Four'),
   U('chefs', 'Chefs pâtissiers', '+40 % de vitesse des usines', 20000, 2.5, 10, 'planComp', 'Compacteur'),
-  U('pub', 'Pub à la télé fourmi', '+25 % sur tous les prix', 1000, 2.3, 30),
+  U('guard', 'Recruter une guerrière', '+1 guerrière', 150000, 1.9, 20, 'cake2', 'Gâteau 2'),
+  U('fang', 'Dressage de combat', 'Guerrières et canons plus forts', 350000, 2.4, 12, 'cake2', 'Gâteau 2'),
+  U('planCream', 'Plan : Canon à chantilly', 'Débloque le canon à chantilly', 500000, 1, 1, 'cake2', 'Gâteau 2'),
+  U('soin', 'Infirmerie', '+10 % de chances de survivre à un coup fatal', 3e6, 2.5, 6, 'cake3', 'Gâteau 3'),
+  U('piment', 'Chantilly pimentée', 'Canons plus rapides et de plus longue portée', 4e7, 2.4, 6, 'cake4', 'Gâteau 4'),
+  U('armure', 'Armure de sucre', '+1 cœur', 3e7, 4, 3, 'cake4', 'Gâteau 4'),
+  U('taxi', 'Taxi bourdon', 'Parle à un bourdon pour voler d’un gâteau à l’autre', 400000, 1, 1, 'cake2', 'Gâteau 2'),
+  U('miel', 'Sirop de miel', 'Coccinelles dorées plus fréquentes, frénésie plus longue', 6e6, 2.6, 8, 'cake3', 'Gâteau 3'),
+  U('geant', 'Gelée de croissance', 'Morsure et sac +50 %', 5e8, 3.2, 6, 'cake5', 'Gâteau 5'),
+  U('pub', 'Pub à la télé fourmi', '+5 % sur tous les prix', 2500, 2.6, 20),
 ];
 export const UPG: Record<string, Upgrade> = Object.fromEntries(UPGRADES.map(u => [u.id, u]));
 export const upgCost = (id: string, l: number) => Math.round(UPG[id].base * UPG[id].growth ** l);
@@ -111,8 +134,8 @@ export const THEMES: CakeTheme[] = [
 export const ANT_COLORS = ['#c0392b', '#2c3e50', '#8e44ad', '#27ae60', '#e67e22', '#2980b9', '#d35400', '#16a085', '#e84393', '#f1c40f'];
 
 // ── Bâtiments ──
-export type BuildType = 'belt' | 'harv' | 'store' | 'wheel' | 'comp' | 'oven' | 'deco';
-export const BUILD_ORDER: BuildType[] = ['belt', 'harv', 'store', 'wheel', 'comp', 'oven', 'deco'];
+export type BuildType = 'belt' | 'harv' | 'store' | 'wheel' | 'comp' | 'oven' | 'deco' | 'cream';
+export const BUILD_ORDER: BuildType[] = ['belt', 'harv', 'store', 'wheel', 'comp', 'oven', 'deco', 'cream']; // l'ordre sert aussi aux sauvegardes
 export const BUILDINGS: Record<BuildType, { name: string; desc: string; cost: number; growth: number; req: string }> = {
   belt: { name: 'Tapis roulant', desc: 'Transporte 1 objet par case (électrique)', cost: 5, growth: 1, req: 'eng' },
   harv: { name: 'Grue', desc: 'Grue pilotée par une fourmi (2 × 2 cases) : grignote le gâteau par le dessus et dépose les miettes sur son tapis de sortie (électrique)', cost: 250, growth: 1.24, req: 'eng' },
@@ -121,6 +144,7 @@ export const BUILDINGS: Record<BuildType, { name: string; desc: string; cost: nu
   comp: { name: 'Compacteur', desc: '25 miettes → 1 boulette (électrique)', cost: 2000, growth: 1.3, req: 'planComp' },
   oven: { name: 'Four', desc: '4 boulettes → 1 petit gâteau (électrique)', cost: 15000, growth: 1.3, req: 'planOven' },
   deco: { name: 'Décorateur', desc: '3 petits gâteaux → 1 gâteau royal (électrique)', cost: 120000, growth: 1.3, req: 'planDeco' },
+  cream: { name: 'Canon à chantilly', desc: 'Tire de la crème sur les araignées à moins de 18 cases : dégâts, et elles ralentissent (électrique, 2 × 2 cases)', cost: 200000, growth: 1.45, req: 'planCream' },
 };
 export const RECIPES: Partial<Record<BuildType, { inp: ItemType; need: number; outp: ItemType; time: number; max: number }>> = {
   comp: { inp: 'crumb', need: 25, outp: 'ball', time: 1, max: 1250 },
@@ -131,5 +155,9 @@ export const BATCH = 50, HARV_PACKETS = 1.5, POWER_R = 9, CRANE_MIN_GAP = 10;
 export const STORE_MAX = 20000, STORE_RATE = 3, STORE_PACK_MIN = 10, STORE_PACK_FRAC = 0.08;
 
 // Bureau de la gestionnaire
-export const MANAGER = { x: 13.5, z: 56 }, MANAGER_TALK_R = 5;
-export const FEVE_R = 2.2; // distance pour ramasser la fève
+export const MANAGER = { x: 8.6, z: 48, s: 0.66 }, MANAGER_TALK_R = 3.6; // devant le nid, à droite ; s : taille du bureau
+export const FEVE_R = 1.9; // distance pour ramasser la fève
+
+// ── Défense ──
+export const WAR = { first: 150, scout: 1500, lone: [170, 260], every: [240, 380], warn: 14, webTime: 30, bossWait: 45, slamR: 7.5 };
+export const CREAM = { range: 18, period: 1.1 };

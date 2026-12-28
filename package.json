@@ -1,6 +1,6 @@
 {
   "name": "crumbants",
-  "version": "2.0.0",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,9 +10,12 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "assets": "node tools/assets.mjs",
-    "zip": "npm run build && cd dist && python3 -m zipfile -c ../crumbants-crazygames.zip *"
+    "zip": "tsc --noEmit && VITE_CRAZY=1 vite build && cd dist && python3 -m zipfile -c ../crumbants-crazygames.zip *",
+    "texts": "node tools/strings.mjs",
+    "balance": "node tools/balance.mjs"
   },
   "dependencies": {
+    "peerjs": "^1.5.5",
     "three": "^0.188.0"
   },
   "devDependencies": {

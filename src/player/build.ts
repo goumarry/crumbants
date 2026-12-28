@@ -1,13 +1,14 @@
 // ─────────────────────────────────────────────────────────────
-// Mode construction : 1 = récolter, 2 à 8 = bâtiments, 9 = démolir.
+// Mode construction : 1 = récolter, 2 à 9 = bâtiments, 0 = démolir.
 // Fantôme vert/rouge, grille des cases libres, cercles de portée,
 // tapis tirés à la souris, démolition en chaîne, infobulles.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from 'three';
-import { BUILDINGS, CRANE_MIN_GAP, FX, ITEMS, POWER_R, RECIPES, STORE_MAX, UPG, type BuildType } from '../core/cfg';
+import { BUILDINGS, CRANE_MIN_GAP, CREAM, FX, ITEMS, POWER_R, RECIPES, STORE_MAX, UPG, type BuildType } from '../core/cfg';
 import { F, T, fmt, keyName } from '../core/lang';
 import { play } from '../core/audio';
 import { arrowGeo, arrowMat, portArrows, portsOf, yawOf } from '../render/buildings';
+import { BAG_UP, BAG_Y, cannonBag, cannonBase, cannonTop } from '../render/cannon';
 import { surf } from '../render/gfx';
 import { geo } from '../render/models';
 import { Pool, at } from '../render/pool';
@@ -28,6 +29,7 @@ export class BuildController {
   dir = 0;
   hover: Cell | null = null;
   dragging = false;
+  pin: Cell | null = null;        // écran tactile : case choisie du doigt, qui reste en place quand la vue bouge
   onMessage: (s: string) => void = () => {};
   private last: Cell | null = null;
   private ghost: THREE.Group | null = null; private ghostMode: Mode | '' = '';
@@ -61,12 +63,17 @@ export class BuildController {
 
   setMode(m: Mode) {
     if (m !== 'harvest' && m !== 'demolish' && !this.game.factory.unlocked(m)) {
-      this.onMessage(F("{0} : débloque d'abord « {1} » dans la boutique ({2})", T(BUILDINGS[m].name), T(UPG[BUILDINGS[m].req].name), keyName('KeyB')));
+      this.onMessage(F("{0} : débloque d'abord « {1} » dans la boutique ({2})", T(BUILDINGS[m].name), T(UPG[BUILDINGS[m].req].name), keyName('KeyB')).replace(document.documentElement.classList.contains('touch') ? / \([^)]*\)$/ : '', ''));
       play('error');
       return;
     }
     this.release();
     this.mode = this.mode === m ? 'harvest' : m;
+  }
+  cellAt(mx: number, my: number): Cell | null {
+    const d = new THREE.Vector3((mx / innerWidth) * 2 - 1, 1 - (my / innerHeight) * 2, 0.5).unproject(this.camera).sub(this.camera.position).normalize(), o = this.camera.position;
+    if (d.y > -1e-4) return null;
+    const t = (0.2 - o.y) / d.y; return { x: Math.floor(o.x + d.x * t), z: Math.floor(o.z + d.z * t) };
   }
 
   private ring(k: 'reach' | 'gap' | 'power', x: number, z: number, r: number) {
@@ -78,6 +85,7 @@ export class BuildController {
     this.ghostMode = mode; this.ghost = new THREE.Group();
     const add = (g: THREE.BufferGeometry, x = 0, y = 0, z = 0, r = 0) => { const m = new THREE.Mesh(g, this.gmat); m.position.set(x, y, z); m.rotation.y = r; m.renderOrder = 5; this.ghost!.add(m); };
     for (const n of BASES[mode] ?? []) add(geo(n), n === 'crane_top' ? 0.5 : 0, n === 'wheel_rotor' ? 1 : 0, n === 'crane_top' ? 0.5 : 0);
+    if (mode === 'cream') { add(cannonBase()); add(cannonTop()); add(cannonBag().applyMatrix4(new THREE.Matrix4().makeRotationX(BAG_UP).setPosition(0, BAG_Y, 0))); }
     if (mode === 'belt') add(geo('belt_frame_s'));
     else if (mode === 'demolish') add(new THREE.BoxGeometry(0.98, 0.5, 0.98), 0, 0.25, 0);
     else for (const [x, z, r] of portsOf(mode as BuildType)) add(geo('belt_frame_s'), x, 0, z, r);
@@ -87,10 +95,7 @@ export class BuildController {
   update(mx: number, my: number, active: boolean) {
     const g = this.game, f = g.factory, R = this.rings;
     this.hover = null;
-    if (active) {
-      const d = new THREE.Vector3((mx / innerWidth) * 2 - 1, 1 - (my / innerHeight) * 2, 0.5).unproject(this.camera).sub(this.camera.position).normalize(), o = this.camera.position;
-      if (d.y < -1e-4) { const t = (0.2 - o.y) / d.y; this.hover = { x: Math.floor(o.x + d.x * t), z: Math.floor(o.z + d.z * t) }; }
-    }
+    if (active) this.hover = this.pin ?? this.cellAt(mx, my);
     R.reach.visible = R.gap.visible = R.power.visible = this.grid.visible = false;
     if (this.ghost) this.ghost.visible = false;
     this.arrows.begin();
@@ -98,6 +103,7 @@ export class BuildController {
     if (!h || m === 'harvest') {
       const b = h && f.at(h.x, h.z);
       if (b?.type === 'harv') { const [x, z] = b.mast(); this.ring('reach', x, z, FX.hRange(g.upg.turbo) + 0.5); }
+      if (b?.type === 'cream') this.ring('reach', b.cx, b.cz, CREAM.range);
       if (b?.type === 'wheel') this.ring('power', b.cx, b.cz, POWER_R);
       this.arrows.flush(this.camera.position);
       return;
@@ -125,6 +131,7 @@ export class BuildController {
       this.ring('reach', cx + 0.5 * (c + s), cz + 0.5 * (c - s), FX.hRange(g.upg.turbo) + 0.5);
       this.ring('gap', cx, cz, CRANE_MIN_GAP);
     }
+    if (m === 'cream') this.ring('reach', cx, cz, CREAM.range);
     if (m === 'wheel') this.ring('power', cx, cz, POWER_R);
     else if (m !== 'demolish') {
       // la roue la plus proche : on voit si le bâtiment sera alimenté
@@ -156,7 +163,6 @@ export class BuildController {
   private knock(h: Cell, drag: boolean) {
     if (!this.game.factory.at(h.x, h.z)) return;
     const v = this.game.factory.demolish(h.x, h.z);
-    play('buy', -6, drag ? 0.6 + 0.15 * Math.random() : 0.7);
     this.chainV += v; this.chainN++;
     if (!drag) this.onMessage(F('Démoli · +{0} remboursés', fmt(v)));
   }
@@ -193,13 +199,12 @@ export class BuildController {
     this.last = h;
     if (f.at(h.x, h.z)) return;
     const why = f.build(this.mode as BuildType, h.x, h.z, this.dir);
-    if (!why) play('buy', -4, 1.3);
-    else if (!drag) { play('error'); this.onMessage(why); }
+    if (why && !drag) { play('error'); this.onMessage(why); }
   }
   // R : tourne le bâtiment survolé, sinon l'orientation du prochain. Renvoie l'identifiant du bâtiment tourné.
   rotate(): number | null {
     const h = this.hover, b = h && this.game.factory.at(h.x, h.z);
-    if (h && b && this.mode !== 'demolish') { this.game.factory.rotate(h.x, h.z); play('jump', -10, 1.2); return b.id; }
+    if (h && b && this.mode !== 'demolish') { this.game.factory.rotate(h.x, h.z); play('click', -4, 1.2); return b.id; }
     this.dir = (this.dir + 1) & 3;
     return null;
   }
@@ -214,14 +219,16 @@ export class BuildController {
     if (b.type === 'harv') body = T("Grignote le gâteau par le dessus, la partie la plus proche d'abord, et dépose les miettes sur son tapis de sortie (à brancher).");
     else if (b.type === 'store') body = F('Stock : {0} / {1} miettes', fmt(b.stock), fmt(STORE_MAX)) + origins;
     else if (b.type === 'wheel') body = F('Alimente grues, tapis et usines à moins de {0} cases.', POWER_R);
+    else if (b.type === 'cream') body = T('Vise toute seule les araignées qui passent à portée.');
     else if (r) {
       body = F('Stock : {0} / {1} {2}', fmt(b.stock), fmt(r.max), lower(T(ITEMS[r.inp].name))) + origins;
       if (b.batch > 0) body += '\n' + F('Fournée : {0} × {1} du gâteau {2} · {3} %', fmt(b.batch), lower(T(ITEMS[r.outp].name)), b.batchC + 1, Math.floor(100 * (1 - b.timer / r.time)));
     } else body = b.it ? F('Transporte : {0} × {1} · gâteau {2}', lower(T(ITEMS[b.it.t].name)), fmt(b.it.q), b.it.c + 1) : T('Vide');
-    if (!b.powered) { state = F('Pas de courant : pose une roue à moins de {0} cases', POWER_R); kind = 'nopower'; }
+    if (b.web > 0) { state = T('Engluée dans une toile'); kind = 'blocked'; }
+    else if (!b.powered) { state = F('Pas de courant : pose une roue à moins de {0} cases', POWER_R); kind = 'nopower'; }
     else if (b.state === 'blocked') { state = T('Sortie bloquée'); kind = 'blocked'; }
-    else if (b.state === 'idle') { state = T(b.type === 'harv' ? 'Plus rien à portée' : 'En attente'); kind = 'idle'; }
+    else if (b.state === 'idle') { state = T(b.type === 'harv' ? 'Plus rien à portée' : b.type === 'cream' ? 'Fait le guet' : 'En attente'); kind = 'idle'; }
     else if (b.type !== 'belt') state = T('En marche');
-    return { title: T(BUILDINGS[b.type].name), body: `${body}\n${F('{0} : tourner · 9 : démolir', keyName('KeyR'))}`, state, kind, icon: b.type };
+    return { title: T(BUILDINGS[b.type].name), body: `${body}${this.pin ? '' : '\n' + F('{0} : tourner · 0 : démolir', keyName('KeyR'))}`, state, kind, icon: b.type };
   }
 }

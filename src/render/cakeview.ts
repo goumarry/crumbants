@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import { AREA, BLOCKS, CAKE_R, CW, LAYERS } from '../core/cfg';
 import type { CakeSim } from '../sim/gallery';
-import { CAKE_GLSL } from './cake.glsl';
-import { castShadow, markShadows, surf } from './gfx';
+import { CAKE_GLSL, CAP_GLSL } from './cake.glsl';
+import { castShadow, gfx, markShadows, surf } from './gfx';
 import { CELLS, CHUNK, NCH, LEVELS, buildChunk, densityAt, levelOf, type ChunkMesh } from './mesher';
 import type { MeshJob } from './mesher.worker';
 
@@ -37,17 +37,21 @@ export class CakeView {
   private readonly mat: THREE.ShaderMaterial;
   private readonly want = new Set<number>(); private readonly cols = new Set<number>();
   private busy = 0;
+  private readonly cap: THREE.Mesh; // la pâte coupée devant la caméra, quand elle est dedans
 
   constructor(readonly K: CakeSim, scene: THREE.Scene) {
     views[K.index] = this;
     const c = (h: string) => ({ value: new THREE.Color(h) }), t = K.theme;
     this.mat = surf({
-      defines: { STYLE: K.index }, decl: 'VARY vec3 vS;', vdecl: 'in vec4 sh;', vert: 'vS = sh.rgb;',
+      cut: true, defines: { STYLE: K.index }, decl: 'VARY vec3 vS;', vdecl: 'in vec4 sh;', vert: 'vS = sh.rgb;',
       uniforms: { crust: c(t.crust), glaze: c(t.glaze), fill: c(t.fill), accent: c(t.accent), chunk: c(t.chunk), center: { value: new THREE.Vector2(K.cx, K.cz) } },
       ...CAKE_GLSL,
     });
     this.group.position.set(K.cx, 0, K.cz);
     scene.add(this.group);
+    const cap = (this.cap = new THREE.Mesh(new THREE.PlaneGeometry(4, 4).translate(0, 0, -0.4), surf({ unlit: true, defines: { STYLE: K.index }, uniforms: this.mat.uniforms, ...CAP_GLSL })));
+    cap.renderOrder = -20; cap.frustumCulled = false; cap.matrixAutoUpdate = cap.matrixWorldAutoUpdate = false; cap.visible = false;
+    cap.onBeforeRender = (_r, _s, cam) => { cap.matrixWorld.copy(cam.matrixWorld); }; scene.add(cap);
     this.rebuildAll();
   }
 
@@ -82,6 +86,8 @@ export class CakeView {
   // Colonnes modifiées par la simulation → tranches à refaire
   update() {
     const K = this.K;
+    this.mat.side = gfx.slice ? THREE.DoubleSide : THREE.FrontSide; // percé, on voit la pâte en coupe
+    this.cap.visible = gfx.cap === K.index;
     if (K.dirtyCols.length) {
       for (const c of K.dirtyCols) {
         let ch = false;

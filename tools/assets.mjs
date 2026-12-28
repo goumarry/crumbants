@@ -8,7 +8,7 @@ await S.ready; await E.ready;
 const vite = await createServer({ server: { middlewareMode: true, ws: false, hmr: false }, appType: 'custom', logLevel: 'error', configFile: false, optimizeDeps: { noDiscovery: true } });
 const { BVH } = await vite.ssrLoadModule('/src/core/bvh.ts');
 const KINDS = JSON.parse(fs.readFileSync('src/render/materials.json', 'utf8'));
-const ANT_PARTS = ['thorax', 'gaster', 'head', 'mandible_L', 'mandible_R', 'antenna_scape', 'antenna_flag', 'femur', 'tibia', 'crumb_load', 'hardhat'];
+const ANT_PARTS = [['crumb_load', 21], ['hardhat', 22]];
 const GLASS = new Set(['Glass', 'JarGlass', 'BottleGlass']);
 
 // ───── Lecture ─────
@@ -120,7 +120,7 @@ function emit(name, g, ao, part) {
 }
 
 const ERR = { ant: 0.0006, belts: 0.0012, buildings: 0.0025, docks: 0.006, nest: 0.006, props: 0.02 };
-const ERR_NODE = { leaf_dry: 0.05, cherry: 0.02, sugar: 0.001, desk: 0.004, chair: 0.004, crown: 0.02, nest_dome: 0.004, nest_sign: 0.001 };
+const ERR_NODE = { leaf_dry: 0.05, cherry: 0.02, sugar: 0.03, glass: 0.035, spoon: 0.03, fork: 0.03, desk: 0.004, chair: 0.004, crown: 0.02, nest_dome: 0.004, nest_sign: 0.001 };
 const lib = {}, markers = {};
 for (const f of ['ant', 'belts', 'buildings', 'docks', 'nest', 'props']) {
   const glb = readGlb(`art/models/${f}.glb`);
@@ -153,18 +153,14 @@ for (const [name, { f, solid, glass, far }] of Object.entries(lib)) {
   if (glass.V.length) emit(name + '~glass', glass, null);
   if (far) emit(name + '~far', far, bakeAO(far, [], ground, ext));
 }
-// ───── La fourmi : toutes ses pièces dans un maillage, répétées par patte, en trois niveaux de détail ─────
-// numéros : 0 thorax, 1 gastre, 2 tête, 3-4 mandibules, 5-6 scapes, 7-8 flagelles, 9-14 fémurs, 15-20 tibias, 21 charge, 22 casque
-const COPIES = [[0], [1], [2], [3], [4], [5, 6], [7, 8], [9, 10, 11, 12, 13, 14], [15, 16, 17, 18, 19, 20], [21], [22]];
-const LOD = [null, [260, 300, 520, 40, 40, 24, 36, 40, 36, 60, 200], [60, 90, 150, 12, 12, 8, 12, 12, 10, 20, 60]];
-LOD.forEach((budget, l) => {
+// ───── La fourmi : son corps est sculpté dans src/render/bugs.ts ; d'ici viennent la miette (pièce 21) et le casque (22), en trois niveaux de détail ─────
+[null, [60, 200], [20, 60]].forEach((budget, l) => {
   const V = [], I = [], part = [], ao = [];
-  ANT_PARTS.forEach((n, k) => {
-    const g = budget ? simplify(lib[n].solid, l === 1 ? 0.012 : 0.05, budget[k]) : lib[n].solid;
-    for (const c of COPIES[k]) { const b = V.length; for (const v of g.V) { V.push(v); part.push(c); ao.push(1); } for (const i of g.I) I.push(b + i); }
+  ANT_PARTS.forEach(([n, c], k) => {
+    const g = budget ? simplify(lib[n].solid, l === 1 ? 0.012 : 0.05, budget[k]) : lib[n].solid, b = V.length;
+    for (const v of g.V) { V.push(v); part.push(c); ao.push(1); } for (const i of g.I) I.push(b + i);
   });
   emit('ant' + l, { V, I: new Uint32Array(I) }, ao, part);
-  console.log(`fourmi ${l} : ${I.length / 3} triangles`);
 });
 
 const head = Buffer.from(JSON.stringify({ mats, meshes, markers })), h4 = Buffer.alloc(4), pad = Buffer.alloc(-(4 + head.length) & 3, 32);

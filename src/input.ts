@@ -4,9 +4,10 @@
 // ─────────────────────────────────────────────────────────────
 import { learnKey } from './core/lang';
 
-export type Action = 'shop' | 'help' | 'view' | 'interact' | 'mute' | 'cancel' | 'xray' | 'prices' | 'fps' | 'rotate' | `tool${number}` | 'bite' | 'release';
+export type Action = 'shop' | 'help' | 'view' | 'interact' | 'mute' | 'cancel' | 'xray' | 'prices' | 'fps' | 'rotate' | 'goals' | 'cakes' | 'royal' | 'coop' | `tool${number}` | 'bite' | 'release';
 const KEYS: Record<string, Action> = { KeyB: 'shop', KeyH: 'help', KeyV: 'view', KeyE: 'interact', Escape: 'cancel', KeyG: 'xray', KeyP: 'prices', F3: 'fps', KeyR: 'rotate' };
 for (let n = 1; n <= 9; n++) KEYS['Digit' + n] = KEYS['Numpad' + n] = `tool${n}`;
+KEYS.Digit0 = KEYS.Numpad0 = 'tool10'; Object.assign(KEYS, { KeyO: 'goals', KeyT: 'cakes', KeyJ: 'royal', KeyC: 'coop' });
 // boutons de manette (disposition standard)
 const PAD: Record<number, Action> = { 2: 'interact', 3: 'shop', 4: 'xray', 8: 'help', 9: 'cancel', 11: 'view' };
 
@@ -17,6 +18,7 @@ export class Input {
   moveX = 0; moveY = 0; camX = 0; camY = 0; jump = false;
   padBite = false; padAim = 0; pad = false;
   right = false;
+  touch = false; stickX = 0; stickY = 0; touchJump = false; // écran tactile (ui/touch.ts)
   onAction: (a: Action) => void = () => {};
   onLook: (dx: number, dy: number, captured: boolean) => void = () => {};
   onGesture: () => void = () => {};             // premier geste : le son peut démarrer
@@ -42,14 +44,16 @@ export class Input {
     document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
     window.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch') { (document.activeElement as HTMLElement | null)?.blur?.(); return; } // géré par ui/touch.ts
       this.onGesture(); this.move(e);
       (document.activeElement as HTMLElement | null)?.blur?.();
       if (e.button === 2 || e.button === 1) { this.right = true; e.preventDefault(); }
       else if (e.button === 0) this.onAction('bite');
     });
     window.addEventListener('pointerdown', () => this.onGesture(), true);
-    window.addEventListener('pointerup', e => { if (e.button === 0) this.onAction('release'); else this.right = false; });
+    window.addEventListener('pointerup', e => { if (e.pointerType === 'touch') return; if (e.button === 0) this.onAction('release'); else this.right = false; });
     window.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch') return;
       this.move(e);
       if (this.captured) this.onLook(e.movementX, e.movementY, true);
       else if (this.right) this.onLook(e.movementX, e.movementY, false);
@@ -63,6 +67,7 @@ export class Input {
   overUi = false;
   private move(e: PointerEvent) { this.mx = e.clientX; this.my = e.clientY; this.overUi = e.target !== this.canvas; }
   capture(on: boolean) {
+    if (on && this.touch) return;
     if (on && !this.captured) { try { const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* refusé par le navigateur */ } }
     else if (!on && this.captured) document.exitPointerLock();
   }
@@ -72,7 +77,8 @@ export class Input {
   poll(dt: number) {
     const D = this.down, k = (...c: string[]) => (c.some(x => D.has(x)) ? 1 : 0);
     this.moveX = k('KeyD') - k('KeyA'); this.moveY = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown');
-    this.camX = k('ArrowLeft') - k('ArrowRight'); this.camY = 0; this.jump = !!k('Space');
+    this.camX = k('ArrowLeft') - k('ArrowRight'); this.camY = 0; this.jump = !!k('Space') || this.touchJump;
+    if (this.stickX || this.stickY) { this.moveX = this.stickX; this.moveY = this.stickY; }
     this.padAim = Math.max(0, this.padAim - dt);
     const g = navigator.getGamepads?.().find(p => p && p.mapping === 'standard' && p.connected);
     this.pad = !!g;

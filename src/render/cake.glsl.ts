@@ -1,5 +1,6 @@
 // Pâtisserie procédurale : un programme par recette (STYLE), donc aucun branchement inutile à l'image.
 //   0 galette · 1 forêt-noire · 2 fraisier · 3 matcha · 4 citron meringué · 5 myrtille
+// Quand la caméra est dans la pâte, CAP_GLSL peint cette pâte devant elle : un gâteau plein, percé du seul halo.
 // Trois aspects : le dessus d'origine, le flanc d'origine et l'intérieur croqué (strates selon la hauteur).
 export const CAKE_GLSL = { fdecl: /* glsl */`
 uniform vec3 crust, glaze, fill, accent, chunk; uniform vec2 center;
@@ -287,6 +288,12 @@ void inner_look(vec3 w, out vec3 col, out float rough, out float h, out float ss
 
 `, frag: /* glsl */`
 gPx = length(fwidth(W));
+if (!gl_FrontFacing) {
+  // vue de l'intérieur : la pâte tranchée à la hauteur de la fourmi
+  vec3 a = uCut.xyz - cameraPosition, q = W - cameraPosition; float L = length(a), t = dot(q, a) / L; vec3 Q = cameraPosition + q * min(1., L / max(t, .02));
+  vec3 ci; float ri, hi, si; inner_look(Q, ci, ri, hi, si); float dq = distance(Q, uCut.xyz);
+  outC = vec4(grade(ci * vec3(.50, .40, .34) * mix(.28, 1., exp(-dq * .22))), 1.); return;
+}
 vec2 rel = W.xz - center; float rr = length(rel), th = atan(rel.y, rel.x), orig = smoothstep(.5, .95, vS.b);
 vec3 col; float rough, h, sss;
 if (orig > .01) {
@@ -297,7 +304,16 @@ if (orig > .01) {
   if (orig < .99) { vec3 ci; float ri, hi, si; inner_look(W, ci, ri, hi, si); col = mix(ci, col, orig); rough = mix(ri, rough, orig); h = mix(hi, h, orig); sss = mix(si, sss, orig); }
 } else inner_look(W, col, rough, h, sss);
 float ao = vS.r, cave = vS.g;
+// entre la croûte et la mie : un mince liseré caramélisé
+{ float rim = smoothstep(.05, .45, vS.b) * (1. - smoothstep(.55, .98, vS.b)); col = mix(col, crust * vec3(.5, .36, .26), rim * .55); h -= rim * .3; }
 #if QUALITY > 0
+  // mie ouverte : bulles d'air de deux tailles, sombres au fond, au bord luisant
+  if (orig < .9) {
+    float in1 = 1. - orig, lb = lodk(2.6), ls = lodk(6.); vec2 b1 = cells(W * vec3(1.7, 2.3, 1.7)), b2 = cells(W * vec3(4.6, 5.8, 4.6) + 7.);
+    float o1 = (1. - smoothstep(.12, .13 + .3 * b1.y, b1.x)) * step(.42, b1.y) * lb, o2 = (1. - smoothstep(.12, .36, b2.x)) * step(.3, b2.y) * ls, air = max(o1, o2 * .7) * in1;
+    col *= 1. - .5 * air; h -= (o1 * 1.1 + o2 * .45) * in1; rough = mix(rough, .95, air);
+    h += (fbm1(W * .22) - .5) * 1.6 * in1;   // arrachements plus larges
+  }
   float near = lodk(22.), fine = vn(W * 22.) * .7 + mix(.5, vn(W * 47. + 5.), lodk(47.)) * .3;
   h += (fine - .5) * .1 * near * (1. - orig * .7);
   col *= mix(1., .97 + .05 * fine, near * (1. - orig * .6));
@@ -313,4 +329,25 @@ float ao = vS.r, cave = vS.g;
 rough = mix(rough * mix(1., .75, cave), rough, orig);
 s.col = col * mix(1., ao, .25) * mix(1., .9, cave); s.rough = rough; s.spec = mix(.45, .6, orig); s.sss = sss;
 s.ao = ao * mix(1., .55, cave); s.glow += col * vec3(1., .74, .46) * cave * ao * (.16 + .34 * max(N.y, 0.));   // au fond des galeries : lumière chaude filtrée par la pâte
- s.coat = orig * .4 * step(rough, .3);` };
+ s.coat = orig * .4 * step(rough, .3);
+#if QUALITY > 0
+  // éclats de sucre candi pris dans les parois : ils brillent dans le noir
+  if (cave > .3) {
+    vec3 cp = W * .82; vec2 cr = cells(cp); float on = step(.8, cr.y), d = cr.x, sz = .05 + .05 * fract(cr.y * 37.);
+    float gem = (1. - smoothstep(sz * .8, sz, d)) * on, aura = exp(-d * 7.) * on, pulse = .75 + .25 * sin(uTime * 1.4 + cr.y * 60.);
+    vec3 tint = mix(vec3(1., .5, .12), mix(accent, vec3(1., .3, .5), .45), step(.5, fract(cr.y * 91.)));
+    s.col = mix(s.col, tint, gem); s.rough = mix(s.rough, .12, gem); s.glow += tint * (gem * 1.5 + aura * .3) * cave * pulse; s.coat = max(s.coat, gem);
+  }
+#endif` };
+
+const F = CAKE_GLSL.fdecl, cutF = (a: string, b?: string) => F.slice(F.indexOf(a), b ? F.indexOf(b) : undefined);
+export const CAP_GLSL = { fdecl: `uniform vec4 uCap, uCut; ${cutF('uniform vec3 crust', 'vec3 ring_local')} ${cutF('void inner_look')}`, frag: /* glsl */`
+vec3 a = uCap.xyz - cameraPosition, q = W - cameraPosition; float L = length(a), t = max(dot(q, a) / L, .001), k = length(q - a / L * t) / t / uCap.w;
+if (1. - smoothstep(.74, 1., k) > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * .98 + .01) discard;
+vec3 Q = cameraPosition + q * (L / t); gPx = length(fwidth(Q));
+vec3 c; float r, h, z; inner_look(Q, c, r, h, z); float under = min(1., uLampCol.x);
+vec3 soft = mix(mix(fill, crust, .5), vec3(dot(c, vec3(.33))) * 1.05, .15); float edge = smoothstep(2.6, 1., k);
+c = mix(soft * (.94 + .12 * fbm(Q * .5)), c, .1 + .5 * edge); // les strates s'estompent loin du halo : le regard reste sur la fourmi
+// tranche éclairée près du halo, puis de plus en plus sombre : on est dans la masse
+c *= mix(vec3(.80, .74, .68), vec3(.52, .42, .35), under) * (.92 + .5 * (h - .1)) * mix(.34, 1., exp(-max(0., k - 1.) * .7));
+c = mix(c, c * vec3(1.25, 1.12, .95), smoothstep(1.25, 1., k)); ink = 0.; s.col = c;` };

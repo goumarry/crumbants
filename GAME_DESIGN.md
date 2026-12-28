@@ -24,13 +24,16 @@ Tous les chiffres viennent de `src/core/cfg.ts` et de `src/sim/`. Si vous modifi
 12. [La chaîne d'usines](#12-la-chaîne-dusines)
 13. [La fève](#13-la-fève)
 14. [Progression des gâteaux](#14-progression-des-gâteaux)
-15. [Multijoueur](#15-multijoueur)
+15. [Mode de jeu](#15-mode-de-jeu--web-seul-ou-à-plusieurs-crazygames)
 16. [Interface (HUD)](#16-interface-hud)
 17. [Commandes](#17-commandes)
 18. [Analyse d'équilibrage](#18-analyse-déquilibrage)
 19. [Technique](#19-technique)
 20. [Historique des décisions](#20-historique-des-décisions)
 21. [Pistes et idées pour la suite](#21-pistes-et-idées-pour-la-suite)
+22. [Version 2.1 : la menace, la fin et la suite](#22-version-21--la-menace-la-fin-et-la-suite)
+23. [Version 2.3 : CrazyGames et interface](#23-version-23--crazygames-et-interface)
+24. [Version 2.4 : confort et lieux](#24-version-24--confort-et-lieux)
 
 ---
 
@@ -97,7 +100,7 @@ Rapporter la fève d'un gâteau à la fourmilière rapporte une couronne, un gro
 - Une **couverture de pique-nique vichy** posée à même le sol (x de −222 à 201, z de −320 à 42,6 : resserrée pour que le pique-nique ne paraisse pas vide). La **fourmilière est juste après sa lisière sud, dans l'herbe**, entourée de touffes. Le sol est parfaitement plat jusqu'au bord (il est percé sous la couverture) et le bord du tissu descend dans le sol : aucun jour entre la couverture et l'herbe.
 - Couverture : relief du tissage, ourlet replié avec piqûre rouge, franges. **8 grands plis** (bourrelets de tissu de 2,4 à 3,5 de haut, `FOLDS` dans `layout.js`) cassent la platitude : ta fourmi les **escalade** (le sol suit la hauteur du tissu), on ne peut pas **construire** dessus, et les ouvrières ne les traversent pas (leurs trajets vers un entrepôt les évitent). Ailleurs, la couverture est plate.
 - **Herbe uniquement autour de la couverture** (bande de 112 unités, ~70 000 brins instanciés, moitié moins en qualité basse). Rase dans la clairière devant le nid (à hauteur de fourmi), elle monte jusqu'à ~150 unités et forme un mur qui cache l'horizon. Les brins ondulent au vent, s'écartent entre la caméra et la fourmi, et **ne poussent pas à travers les bâtiments** (texture d'occupation des cases). Pâquerettes, pissenlits, aigrettes, trèfles et épis d'herbes folles. Au-delà : un sol plat et des cimes d'arbres dans la brume.
-- **Caméra** : dézoom limité à 60 (`CAM_MAX_DIST`), et les hautes herbes font mur (la caméra se rapproche au lieu d'y entrer). L'ombre du soleil suit la fourmi (zone de 250 × 250).
+- L'ombre du soleil suit la fourmi (zone de 250 × 250).
 - **Objets géants**, placés entre les gâteaux et les traînées (positions et encombrement dans `PROPS`, `src/layout.js`) : **panier en osier** entrouvert (torchon vichy, baguette, pomme), **couronne en carton dorée**, **couteau**, **bolée** et **bouteille de cidre**, **serviette et fourchette**, **pot de confiture de cerise**, **cerises**, **coupe de clémentines**, **assiette en faïence peinte avec une part de galette**, **morceaux de sucre** empilés, **bouchon** de liège, **grandes feuilles mortes** (plates, on marche dessus), **serpentins**, confettis et grosses miettes. Les plus gros objets (panier, coupe, assiette) sont réduits pour rester à l'échelle des gâteaux ; les positions ont été calculées automatiquement pour laisser de la place autour des gâteaux et du chemin. On s'y cogne et on ne construit pas dessous. **Collisions ajustées** sur les vrais modèles (`COLLIDERS` dans `layout.js` : cercles et rectangles orientés, avec une grille de recherche) : le pied de la coupe, le corps du pot, la lame et le manche du couteau, la serviette, la fourchette, chaque serpentin, les morceaux de sucre, les plus grosses miettes. Les machines sont solides aussi (pas les tapis : on marche dessus).
 - **Finitions** : couverts en acier poli (fourchette galbée et cintrée à quatre dents, couteau à lame courbe et manche en bois à rivets en laiton), serviette de lin brodée (point de croix, monogramme, coin rabattu), coupe en faïence peinte, ombres de contact douces sous chaque objet et chaque machine, reflets de l'environnement renforcés.
 
@@ -112,7 +115,7 @@ Rapporter la fève d'un gâteau à la fourmilière rapporte une couronne, un gro
 | 6 | Myrtille cosmique | (−140, −239) | 100M | ×32 |
 - Même taille pour tous (**rayon 38 cases, 12 blocs de haut**) : c'est le nombre de miettes **par bloc** qui double (60, 120, 240…).
 - Chacun repose sur une **semelle dorée** festonnée et une semelle de pâte sombre (le sol des galeries). Un **panneau** (poteaux plantés derrière la planche, chapeau en bois) planté devant indique son numéro, sa recette et son état (🔒 « Rapporte la fève n°… », ou ses multiplicateurs).
-- **Cloche de verre** sur chaque gâteau verrouillé (rayon 43, bouton doré) : on voit le gâteau, mais on ne peut ni l'approcher, ni le croquer, ni construire autour, ni l'atteindre avec une grue. Au déblocage, elle se soulève, vacille et s'envole.
+- **Cloche de verre** sur chaque gâteau verrouillé (rayon 43, parois droites et dôme, 37 de haut : aucun décor de gâteau ne la touche) : on voit le gâteau, mais on ne peut ni l'approcher, ni le croquer, ni construire autour, ni l'atteindre avec une grue. Au déblocage, elle se soulève, vacille et s'envole.
 - **Chemin de fourmis** : un sentier discret (bande étroite à peine tassée, traces de pas en quinconce, quelques grains) relie les gâteaux débloqués. Chaque tronçon part de la porte du gâteau précédent, **longe ce gâteau**, puis file vers le suivant : mis bout à bout, ils forment un seul chemin continu. Il se trace au déblocage. C'est une **autoroute** : la fourmi joueuse y court ×1,8, les ouvrières y filent ×4 (`TRAIL_BOOST`, `ROUTE_SPEED`, tronçons dans `PATH_SEGS`).
 - **Pas de relais** : la seule fourmilière est le nid. Pour éviter les grands allers-retours depuis les gâteaux lointains, on construit des **entrepôts** (voir §10).
 
@@ -122,7 +125,7 @@ Rapporter la fève d'un gâteau à la fourmilière rapporte une couronne, un gro
 
 ### La fourmilière (dépôt / vente)
 - Elle est en **(0, 47)**, juste au sud du premier gâteau, dans l'herbe, avec un rayon de 3.
-- C'est un dôme de terre propre : grain et graviers dessinés en shader dans l'espace (aucune texture étirée), une seule entrée en entonnoir qui s'enfonce en tunnel ombré, un anneau de terre rejetée, quelques aiguilles de pin couchées dans la pente, deux brindilles, une feuille morte, des cailloux et deux champignons au pied. **On peut grimper dessus**. Autour : un **portique avec lanternes et fanions**, une caisse de miettes, un **panneau 🐜** et un **rayon doré** visible de loin. Le rayon s'efface quand la caméra est tout près, pour ne pas éblouir.
+- C'est une vraie fourmilière des bois (`src/render/nest.ts`, relief dans `nestH`) : un **monticule de terre irrégulier** (bosses, ravines, cône décentré) adossé à une **vieille souche fendue**, couvert d'aiguilles de pin, avec des racines, des marches en rondins, plusieurs bouches de tunnel qui s'enfoncent, champignons, glands et guirlandes de lanternes. **On peut grimper dessus**. Devant : un portique de branches avec lanternes et fanions, le panneau « Fourmilière », et un **rayon doré** visible de loin, qui s'efface quand la caméra est tout près.
 - **Vente automatique** : dès qu'une fourmi chargée passe à moins de 4,8 unités du centre, son sac est vendu (au plus une vente toutes les 0,5 s). En touchant un **entrepôt**, elle y vide son sac (sans être payée : les miettes repartent par sa sortie).
 - Un tapis qui débouche dans la fourmilière y vend aussi ses objets.
 - C'est **là qu'on rapporte les fèves**.
@@ -189,7 +192,7 @@ Les six gâteaux sont sur la couverture en même temps, chacun avec sa recette.
 ## 5. La fourmi du joueur
 
 ### Apparence
-- Fourmi à carapace brillante, à **la couleur choisie** à l'accueil (10 couleurs) : abdomen, pétiole, thorax, tête, yeux, antennes coudées, mandibules, 6 pattes à deux segments.
+- Fourmi à carapace en relief (`src/render/bugs.ts`) : plaques d'abdomen qui se chevauchent, écaille du pétiole, épines du thorax, tête en cœur avec un sillon et des arcades au-dessus des yeux, mandibules dentées, antennes en perles, pattes à genouillères et piquants. Creux assombris et arêtes éclaircies. Elle est à **la couleur choisie** à l'accueil (10 couleurs) : abdomen, pétiole, thorax, tête, yeux, antennes coudées, mandibules, 6 pattes à deux segments.
 - **Marche en trépied** (3 pattes au sol, 3 en l'air), calée sur la distance parcourue : pas de patinage. Le corps rebondit et roule légèrement, l'abdomen se balance.
 - Les mandibules claquent et la tête plonge quand elle croque. Les antennes bougent en permanence, et la fourmi respire à l'arrêt. Elle se cabre en escaladant.
 - Les **ouvrières** ont le même squelette animé, dessiné en instances (une soixantaine d'ouvrières pour environ 30 appels de dessin). Elles mâchonnent en grignotant et portent leur miette dans les mandibules.
@@ -200,20 +203,20 @@ Les six gâteaux sont sur la couverture en même temps, chacun avec sa recette.
 ### Déplacements et physique
 - La fourmi est une boîte de collision de **0,56 × 0,55** (rayon 0,28). Elle passe dans un tunnel d'un seul bloc.
 - **Gravité** de 22 unités/s², vitesse de chute plafonnée à 20.
-- **Escalade** : quand on avance contre un mur, la fourmi l'escalade à 70 % de sa vitesse. Le corps se cabre visuellement. Elle s'arrête si quelque chose bloque au-dessus (plafond d'une galerie).
+- **Escalade** : quand on avance contre un mur, la fourmi l'escalade à 70 % de sa vitesse. **Dans une pente, c'est le chemin réellement parcouru qui est limité à sa vitesse** (avant, seule la distance à plat comptait : elle montait le bord du gâteau beaucoup trop vite). Le corps se cabre visuellement. Elle s'arrête si quelque chose bloque au-dessus (plafond d'une galerie).
 - **Saut** (Espace) : impulsion de 6,5, seulement quand la fourmi est posée au sol.
 - Déplacement case par case, axe par axe : on glisse le long des murs.
 - Si un bloc apparaît dans la fourmi (cas rare), elle est remontée au-dessus.
 
-- **Dans les galeries**, la fourmi escalade les parois comme dehors ; le plafond arrête naturellement la montée.
+- **Dans les galeries**, la fourmi **marche** : corps ramassé, elle longe les parois et franchit les bosses. Elle ne grimpe que si on pousse un quart de seconde contre un mur ET que cela mène à un rebord ou au ciel (`exit` dans `player.ts`). Jamais au plafond.
 
 - **Collisions sur la surface lisse** : la fourmi entre en collision avec la surface affichée du gâteau (iso 0,5 du même champ de densité que le maillage, interpolé en trilinéaire), testée en 27 points autour de son corps. Elle ne traverse jamais les textures, et n'est plus arrêtée par des cubes invisibles dans les creux arrondis. Elle se pose exactement sur la surface (recherche par dichotomie).
 
 ### Caméras
 | Mode | Fonctionnement |
 |---|---|
-| **3e personne** (par défaut) | Orbite autour de la fourmi : clic droit + glisser pour tourner, molette pour zoomer de 2,5 à 60. **La caméra se rapproche au lieu de traverser le gâteau** quand on est dans un trou, et au lieu d'entrer dans les hautes herbes. |
-| **Dans les galeries** | Caméra « tunnel » adaptée aux galeries de 2 cases. **Anti-pompage** : la distance après collision est lissée (elle rentre vite mais en douceur quand un mur approche, attend 0,45 s puis ressort lentement quand la place se libère, ignore les variations de moins de 0,35), et le recentrage se fait seulement en travers du couloir (le long du couloir il sautait à chaque bloc). Ensuite : jusqu'à 3,6 derrière la fourmi, légèrement plongeante, elle se réaligne doucement quand on avance. Elle vise le vrai milieu du couloir (mesuré entre les murs) et reste sous le plafond quand la fourmi grimpe. Elle garde une marge de 0,36 bloc autour d'elle, et un filet de sécurité la ramène vers la fourmi si elle devait finir dans le plein : on ne voit jamais à travers les parois. La radiographie (G), les ouvrières vues à travers les murs et le repère de la fève ne traversent pas les parois tant qu'on est dans le gâteau. |
+| **3e personne** (par défaut) | Orbite autour de la fourmi, **à distance constante** : rien ne pousse la caméra. Ce qui cache la fourmi **se perce en rond** autour d'elle (`uCut` dans `gfx.ts`), et l'herbe se tasse. Le nid et les grottes des araignées restent pleins (`solidMat`) : la caméra bascule vers le haut, à la même distance, pour voir par-dessus. La souris vise à travers ce qui est percé. |
+| **Dans les galeries** | Même distance : on voit la galerie **en coupe**, parois coupées à mi-hauteur, pâte tranchée autour, lampe chaude. |
 | **Vue fourmi** (touche **V**) | 1re personne à hauteur de la tête (0,3, champ de vision 72°) avec un viseur au centre et une lampe frontale. La fourmi est cachée ; seules **deux mandibules symétriques** (`src/fpview.js`, accrochées à la caméra) entrent par les bords bas de l'écran et s'ouvrent à chaque coup de dent. Un clic capture la souris, puis la souris oriente le regard et le clic croque ce qui est visé. **Échap** libère la souris. |
 
 ---
@@ -289,15 +292,24 @@ Touche **B**. Le coût du niveau `n` (en partant de 0) est `base × croissance^n
 | Mâchoire nerveuse | morsures plus rapides | 25 | ×1,9 | 12 | — |
 | Pattes de sprinteuse | vitesse de course | 30 | ×2,0 | 10 | — |
 | Recruter une ouvrière | +1 ouvrière | 60 | ×1,3 | 60 | — |
-| Entraîner les ouvrières | ouvrières plus fortes | 300 | ×2,1 | 20 | 1 ouvrière |
+| Entraîner les ouvrières | ouvrières plus fortes | 300 | ×2,15 | 20 | 1 ouvrière |
 | Ingénierie fourmi | débloque tapis, grues, entrepôts et roues à fourmi | 400 | — | 1 | — |
-| Grues turbo | +50 % de cadence des grues, +1 de portée | 2 500 | ×2,2 | 15 | Ingénierie |
+| Grues turbo | +50 % de cadence des grues, +1 de portée | 2 500 | ×2,25 | 15 | Ingénierie |
 | Tapis huilés | +30 % de vitesse des tapis | 3 000 | ×2,4 | 8 | Ingénierie |
 | Plan : Compacteur | débloque le compacteur | 4 000 | — | 1 | Ingénierie |
 | Plan : Four | débloque le four | 30 000 | — | 1 | Compacteur |
 | Plan : Décorateur | débloque le décorateur | 250 000 | — | 1 | Four |
 | Chefs pâtissiers | +40 % de vitesse des usines | 20 000 | ×2,5 | 10 | Compacteur |
-| Pub à la télé fourmi | +25 % sur tous les prix | 1 000 | ×2,3 | 30 | — |
+| Pub à la télé fourmi | +5 % sur tous les prix | 2 500 | ×2,6 | 20 | — |
+| Taxi bourdon | vole d'un gâteau à l'autre | 400 000 | — | 1 | Gâteau 2 |
+| Recruter une guerrière | +1 guerrière (perdue si elle meurt) | 150 000 | ×1,9 | 20 | Gâteau 2 |
+| Dressage de combat | guerrières et canons plus forts | 350 000 | ×2,4 | 12 | Gâteau 2 |
+| Plan : Canon à chantilly | débloque le canon | 500 000 | — | 1 | Gâteau 2 |
+| Infirmerie | +10 % de chances de survivre à un coup fatal | 3 M | ×2,5 | 6 | Gâteau 3 |
+| Sirop de miel | coccinelles +15 %, frénésie +3 s | 6 M | ×2,6 | 8 | Gâteau 3 |
+| Chantilly pimentée | canons : +15 % de cadence, +1,5 case | 40 M | ×2,4 | 6 | Gâteau 4 |
+| Armure de sucre | +1 cœur | 30 M | ×4 | 3 | Gâteau 4 |
+| Gelée de croissance | morsure et sac ×1,5 | 500 M | ×3,2 | 6 | Gâteau 5 |
 
 ### Coûts à quelques niveaux
 | Amélioration | niv 0 | niv 1 | niv 2 | niv 5 | niv 10 | niv 20 | dernier niveau | Total pour tout acheter |
@@ -307,11 +319,8 @@ Touche **B**. Le coût du niveau `n` (en partant de 0) est `base × croissance^n
 | Mâchoire | 25 | 48 | 90 | 619 | 15,3k | — | 29,1k (niv 11) | 61,5k |
 | Pattes | 30 | 60 | 120 | 960 | — | — | 15,4k (niv 9) | 30,7k |
 | Ouvrière | 60 | 78 | 101 | 223 | 827 | 11,4k | 316M (niv 59) | 1,37Md |
-| Entraînement | 300 | 630 | 1,32k | 12,3k | 500k | — | 397M (niv 19) | 758M |
-| Turbo mandibules | 2,5k | 5,5k | 12,1k | 128k | 6,64M | — | 155M (niv 14) | 285M |
 | Tapis huilés | 3k | 7,2k | 17,3k | 238k | — | — | 1,38M (niv 7) | 2,36M |
 | Chefs pâtissiers | 20k | 50k | 125k | 1,95M | — | — | 76,3M (niv 9) | 127M |
-| Pub | 1k | 2,3k | 5,29k | 64,4k | 4,14M | 17,2Md | 30,9T (niv 29) | 54,7T |
 
 *(k = mille, M = million, Md = milliard, T = billion)*
 
@@ -390,7 +399,11 @@ Vitesse des usines  = 1,4^niv
   - **Mémoire** : chaque ouvrière retient **sa** galerie. Après chaque vente, elle y retourne pour la prolonger (environ 95 % des départs) ; elle n'en cherche une autre que si la sienne est bouchée.
   - **Au contact** : avant chaque morsure, elle va se placer juste devant le bloc, dans l'axe de sa colonne, la tête contre la paroi. Elle monte sur la marche quand le bloc est en hauteur et que le dessous est dégagé. Dans une descente, elle commence par le bloc du haut.
   - **Organisation** : une ouvrière prolonge sa galerie tant qu'elle peut. Sinon, elle cherche le chantier le plus proche sans ressortir, ou elle aide une collègue. Sac plein, elle ressort par le plus court chemin. Dernier recours : le dessus du gâteau, par escalade.
-- **Bilan simulé (30 ouvrières)** : en 30 min, environ 1 800 cases de galeries réparties de la couche 0 à la couche 7, 0 effondrement, 0 % du temps sur le dessus, 0 % de détours, environ 18 chantiers actifs en même temps. Sur une ancienne partie truffée de tunnels étroits : 0 % de détours, elles passent par les vieux tunnels.
+- **Ne jamais ralentir** (décembre 2026). Avant, il fallait attendre que TOUTES les ouvrières soient bloquées pour que la suite se déclenche, et le rendement s'effondrait bien avant. Maintenant :
+  - **Trois paliers par ouvrière** : une galerie dans les règles, puis des règles de forme assouplies, puis encore plus. Un palier épuisé est oublié 15 s. À aucun palier une section ne fait tomber quoi que ce soit.
+  - **Par le dessus** : sans galerie possible, elle grimpe la paroi extérieure et grignote le gâteau de haut en bas, deux couches à la fois, toujours sans éboulement. Il reste donc toujours du travail.
+  - **Pas de voyage inutile** : si la galerie suivante est très loin (plus de 95 cases aller-retour) et qu'un flanc est presque deux fois plus près, elle prend le flanc. Sac déjà bien rempli, elle va vendre avant de changer de chantier.
+  - **Mesuré** (60 ouvrières niveau 12, trois parties) : la moitié du gâteau est mangée en 14 à 15 min au lieu de 18 à 20, et le pire passage reste au-dessus de 50 000 miettes/min (24 000 à 29 000 sans la règle des voyages). Moins de 3 % du temps à attendre. Vérifié par `npm test flow`.
 - **La fève est protégée** : une ouvrière qui tombe dessus ne la mange pas, elle la **signale** (voir §13).
 - Écrasée par un éboulis, une ouvrière est sonnée puis ressort par son chemin.
 - Elles vendent automatiquement en touchant la fourmilière.
@@ -540,42 +553,44 @@ Les six gâteaux sont là dès le début. Rapporter la fève du gâteau n déblo
 
 ---
 
-## 15. Mode de jeu : solo web (CrazyGames)
+## 15. Mode de jeu : web, seul ou à plusieurs (CrazyGames)
 
-- Le jeu est **solo** et tourne **entièrement dans le navigateur** : pas de serveur. C'est le format attendu sur CrazyGames.
+- Le jeu tourne **entièrement dans le navigateur** : pas de serveur à nous. On y joue seul, ou jusqu'à 4 dans la même colonie (voir la section 22).
 - **Le porte-monnaie et les améliorations** restent « de la colonie » : ouvrières, machines et joueuse partagent tout.
 - **Panneau « Colonie »** : nom, miettes croquées, ouvrières, bâtiments, trophées, temps de jeu.
 - **Fil d'actualité** : achats, trouvailles rares, fève, nouveau gâteau.
 - Le nom et la couleur sont mémorisés dans le navigateur.
 - **Persistance** : sauvegarde automatique toutes les **30 s**, quand l'onglet est masqué et à la fermeture. Elle passe par le module « data » du SDK CrazyGames s'il est disponible, sinon par `localStorage`. Format v3 : les six gâteaux sont compressés par plages (valeur, longueur), environ 120 Ko. Une sauvegarde de l'ancien format (un seul gâteau) est reprise : argent, améliorations, bâtiments et figurines sont conservés, et les fèves déjà trouvées débloquent autant de gâteaux.
   - Pour repartir de zéro : Aide (H) → « Recommencer de zéro ».
-- **SDK CrazyGames** : `loadingStart/Stop`, `gameplayStart`, `happytime` à chaque fève. Si le SDK est absent (jeu lancé en local), tout fonctionne quand même.
-- Le multijoueur (soirée LAN, porte-monnaie commun entre joueurs) de la version d'origine est mis de côté. La simulation (`src/sim/`) est séparée du rendu pour pouvoir le réintroduire plus tard.
+- **SDK CrazyGames** : voir la [section 23](#23-version-23--crazygames-et-interface). Si le SDK est absent, tout fonctionne quand même, sans publicité.
 
 ---
 
 ## 16. Interface (HUD)
 
+Principe : **rien n'apparaît avant d'être utile**. Une nouvelle partie n'affiche que la bourse, le sac, le gâteau, l'objectif et le menu ; les autres boutons arrivent un par un, avec leur nom.
+
 | Élément | Position | Contenu |
 |---|---|---|
-| 🪙 Porte-monnaie | haut centre | argent de la colonie + revenu par seconde. Un clic ouvre les prix. |
-| 🎒 Sac | haut centre | `charge / capacité`. Clignote en rouge quand il est plein. |
-| 🎂 Gâteau | haut centre | le gâteau débloqué le plus proche de la fourmi : n°, recette, miettes restantes, valeur de ses miettes |
-| Collier de fèves | sous le HUD | les six fèves : trouvée, à chercher, ou gâteau sous cloche |
-| Invite « E Parler à la gestionnaire » | au-dessus de son bureau | quand on est assez près |
-| 📈 Revenus | haut gauche | toi, ouvrières, livraisons des tapis au nid (par seconde) |
-| 🐜 Colonie | haut droite | statistiques de la partie |
+| Bourse | haut gauche | argent et revenu par seconde ; les pièces d'une vente y sautent. Un clic ouvre la colonie. |
+| Sac | haut gauche | `charge / capacité`, rouge quand il est plein |
+| Bonus en cours | sous la bourse | frénésie ×3 et goûter ×2, avec leur temps restant |
+| Objectif | haut gauche | l'étape en cours et sa récompense ; le bouton à utiliser est montré par une flèche |
+| Gâteau | haut centre | part du gâteau à ses couleurs, collier de fèves, part mangée. **L'humeur du pique-nique est une petite icône dans le collier**, son effet s'affiche au survol. Un clic ouvre les gâteaux. |
+| État du combat | sous le gâteau | Arachna, araignées en vue et guerrières restantes, cœurs |
+| Boutons | droite | boutique (pastille : achats possibles), objectifs, gâteaux, gelée royale, radiographie, coop, menu |
+| Guide des premiers pas | bas centre | quatre images : marcher, croquer, vendre, acheter |
 | Fil d'actualité | bas gauche | 7 derniers messages qui s'effacent tout seuls |
-| Barre d'outils | bas centre | 8 cases : Récolter, 6 bâtiments, Démolir. Avec le coût, ou 🔒 si c'est verrouillé. |
+| Barre d'outils | bas centre | dès l'Ingénierie : les bâtiments débloqués, plus le prochain à débloquer |
 | Info-bulles | à côté de la souris | détails d'un bâtiment, aperçu de construction |
 | Viseur | centre | en vue fourmi seulement. Doré si le bloc est à portée. |
 | Bannières | centre | bienvenue, fève, nouveau gâteau, trophée, enragement |
 | Textes flottants | sur la scène | +🪙 de vente, trouvailles |
 | Radiographie | bouton œil (G) — 3 modes en boucle : **galeries** · **fourmis** · **les deux** · coupé | toutes les cavités creusées dans le volume d'origine du gâteau, visibles à travers les murs, colorées selon la hauteur (bleu en bas → orange en haut) ; les cuvettes à ciel ouvert sont plus sombres ; les ouvrières aussi sont visibles à travers le gâteau |
-| Panneaux | centre | 🛒 Boutique (B) + trophées, 🏷️ Prix (P, avec choix du gâteau), 🐜 Aide (H), fenêtre de la gestionnaire (E près d'elle) |
+| Panneaux | centre | Boutique (B), Objectifs (O), Gâteaux (T, ou E près de la gestionnaire), Gelée royale (J), Colonie et prix (P), Aide (H) |
 
 ### Sons (générés en direct, sans fichier audio)
-Croc de morsure, pièce de vente, pose d'un bâtiment, erreur, sac plein, achat, trouvaille rare, fanfare de la fève, nouveau gâteau. La touche **M** coupe le son.
+Sons et musique sont synthétisés au chargement (`src/core/synth.worker.ts`) : aucun fichier à télécharger. La musique (`src/core/music.ts`) est composée au fil de la partie : un morceau différent à chaque fois, avec de vraies pauses, et une ambiance par situation (prairie, galeries, raid, Arachna, fin). Les sons de l'usine et des araignées viennent de leur place dans le décor. La touche **M** coupe le son. Pas de bruit de vent : il prenait toute la place.
 
 ---
 
@@ -588,21 +603,44 @@ Croc de morsure, pièce de vente, pose d'un bâtiment, erreur, sac plein, achat,
 | Espace | sauter |
 | Clic gauche maintenu | croquer, construire (glisser pour poser des tapis), démolir |
 | Clic droit + glisser | orienter la caméra |
-| Molette | zoom (3e personne) |
 | **V** | vue fourmi (1re personne) ou retour à la 3e personne |
-| **E** | ramasser la fève · parler à la gestionnaire (près de son bureau) |
+| **E** | ramasser la fève · parler à la gestionnaire ou à un bourdon (juste à côté) · arracher une toile |
 | 1 | mode Récolter |
-| 2 à 8 | Tapis, Grue-mandibule, Entrepôt, Roue à fourmi, Compacteur, Four, Décorateur |
-| 9 | Démolir |
+| 2 à 9 | Tapis, Grue-mandibule, Entrepôt, Roue à fourmi, Compacteur, Four, Décorateur, Canon à chantilly |
+| 0 | Démolir |
 | G | radiographie : galeries → fourmis en rouge → les deux → coupé |
 | R | tourner le bâtiment (survolé ou à poser) |
-| B / P / H | Boutique, Prix, Aide |
+| B / P / H | Boutique, Colonie et prix, Aide |
+| T | Gâteaux : répartir les ouvrières |
+| O / J / C | Objectifs, Gelée royale, Jouer à plusieurs |
 | M | couper ou remettre le son |
 | Échap | annuler le mode, fermer les panneaux, libérer la souris |
+
+### Téléphone et tablette (`src/ui/touch.ts`)
+Détecté tout seul (écran tactile sans souris). Aucune règle ne change.
+- **Pouce gauche** : manche flottant, il apparaît là où le pouce se pose. **Pouce droit** : glisser pour regarder, pincer pour s'éloigner. La caméra se replace doucement derrière la fourmi quand on marche.
+- **Boutons à droite** : Croquer (gros, on le garde enfoncé, il **vise tout seul** le bloc le plus proche), Sauter, Vue, Construire. Un bouton vert apparaît seulement quand il y a quelque chose à faire (fève, gestionnaire, toile).
+- **Construire** : on touche une case pour y placer le fantôme, puis Tourner, Poser ou Annuler. Les tapis se tracent d'un glissé.
+- Boutons d'au moins 44 px, marges des écrans à encoche, vibrations (réglables), mode gaucher, portrait et paysage. Qualité et résolution réduites d'office.
 
 ---
 
 ## 18. Analyse d'équilibrage
+
+### Parties jouées par le robot (`npm run balance`, décembre 2026)
+Quatre parties simulées, de « débutante » à « habile ». Le robot n'explore pas et n'utilise pas les bonus : une vraie joueuse peut s'écarter de ces temps.
+
+| Étape | Temps de jeu |
+|---|---|
+| Première rôdeuse | 2 à 5 min |
+| Fève 1 | 14 à 22 min |
+| Fève 2 | 38 à 53 min |
+| Fève 3 | 62 à 79 min |
+| Fève 5 | 75 à 123 min |
+| Fève 6 | environ 2 h 20 (une seule partie menée jusque-là) |
+| Arachna | 151 s, deux étoiles |
+
+Guerrières mortes : presque aucune jusqu'à la fève 3, puis 30 à 45 vers 2 h de jeu.
 
 ### Le tout début (0 amélioration)
 - Une morsure toutes les 0,45 s, 1 miette par morsure, sac de 3. On remplit le sac en environ 1,4 s.
@@ -621,7 +659,7 @@ Croc de morsure, pièce de vente, pose d'un bâtiment, erreur, sac plein, achat,
 
 ### Le milieu de partie
 - **Mandibules auto** : chacune rapporte 3 🪙/s au départ. Le turbo multiplie par 1,5 par niveau (×11 au niveau 6, pour environ 235k cumulés). Leur prix monte doucement (×1,24, moins vite que les roues ×1,3), donc **en poser beaucoup** autour du gâteau est la stratégie principale.
-- **Pub** : +25 % pour 1 000, puis ×2,3 par niveau. Elle est rentable dès qu'on gagne quelques centaines de 🪙/s.
+- **Pub** : +5 % pour 2 500, puis ×2,6 par niveau. C'est un petit plus régulier : ×1,7 vers la fin d'un pique-nique (×4,6 quand elle valait +20 %).
 - **Usines** :
   - le compacteur (plan 4k + 2k) multiplie la valeur par 1,6 ;
   - le four (plan 30k + 15k) par 2,6 ;
@@ -705,6 +743,12 @@ Version 2 (décembre 2026) : TypeScript + three.js (WebGL 2) + Vite, entièremen
 | 14/11/2026 | **Relais supprimés, entrepôts à la place ; chemin de fourmis plus léger qui longe les gâteaux** | Les petits nids rendaient la distance sans enjeu. Avec les entrepôts, l'éloignement devient un problème de logistique à résoudre (entrepôt + tapis + usines jusqu'au nid), dans l'esprit des jeux d'usine. Les traînées de sable étaient trop lourdes visuellement. |
 | 13/11/2026 | **Refonte graphique** : gâteau lisse, ombres, fourmis articulées, nouveaux modèles, icônes dessinées | Le rendu en cubes faisait « Minecraft », les animations étaient pauvres et les emojis faisaient « IA ». Cible : un style cartoon soigné. |
 | 23/12/2026 | **Retour au HTML5** (TypeScript + three.js), Godot abandonné | L'export web de Godot ramait sur CrazyGames. Mêmes règles, même style d'interface, rendu et calculs réécrits pour le navigateur. |
+| 23/12/2026 | **Araignées, Arachna, pique-niques sans fin, objectifs, coop** | Il manquait une vraie fin, une menace et une raison de revenir. Voir la section 22. |
+| 26/12/2026 | **Enragement à la moitié du gâteau, ouvrières qui ne ralentissent plus** | Quelques ouvrières débloquaient sans cesse les autres : l'enragement n'arrivait jamais et le chantier tournait au ralenti. |
+| 26/12/2026 | **Version tactile, nouvelle fourmilière, décor refait** | Jouer sur téléphone et tablette ; le nid était trop rond, les vieux objets trop simples. |
+| 26/12/2026 | **Les guerrières meurent pour de bon, défense plus chère, pub à +20 %** | Elles ne perdaient jamais et coûtaient deux secondes de revenu. |
+| 26/12/2026 | **Caméra à distance fixe, marche en galerie, terriers, taxi qui contourne, pub à +5 %** | Le zoom forcé et l'accrochage aux parois rendaient les galeries pénibles ; les araignées surgissaient de nulle part ; la pub écrasait les autres achats. |
+| 26/12/2026 | **Interface refaite, démarrage direct en jeu, SDK CrazyGames complet** | L'écran était chargé dès la première seconde, et le badge d'humeur prenait le centre pour rien. |
 
 ---
 
@@ -729,7 +773,6 @@ Ce ne sont que des idées : **rien de ce qui suit n'est codé.**
 - **Nouvelles recettes** : chocolatier (miettes + pépites → bonbons), crémier (crème → choux), et un « Gâteau des rois » final.
 - **Séparateurs et fusionneurs de tapis**, et des tapis sur plusieurs niveaux.
 - **Contrats** : « livrer 50 gâteaux royaux en 5 min » contre un gros bonus.
-- **Prestige** : refaire une galette depuis zéro contre des « graines de fève » qui donnent des bonus permanents.
 
 ### Social
 - **Équipes rivales** : deux colonies, deux couleurs, le premier qui trouve la fève gagne la manche.
@@ -737,7 +780,6 @@ Ce ne sont que des idées : **rien de ce qui suit n'est codé.**
 - **Émotes** de fourmi (danse des antennes).
 
 ### Ambiance
-- Une musique d'ambiance générée, et des bruits plus étouffés sous terre.
 - Un cycle jour/nuit sur la table (bougies d'anniversaire allumées la nuit).
 - Des miettes qui tombent de la bouche d'un convive géant de temps en temps : un événement aléatoire.
 
@@ -746,7 +788,7 @@ Ce ne sont que des idées : **rien de ce qui suit n'est codé.**
 
 - **Couleur des miettes** : chaque gâteau a une couleur de miettes (1 ambre, 2 chocolat, 3 rose fraise, 4 vert matcha, 5 jaune citron, 6 violet myrtille). Elle suit les miettes partout : sac de la fourmi, charge des ouvrières et des grutières, entrepôts (pile teintée), tapis, machines. Les machines gardent un **stock par gâteau** et ne mélangent jamais : une fournée = des ingrédients d'un même gâteau, et le produit (boulette, petit gâteau, gâteau royal) garde la couleur ET la valeur de ce gâteau. L'infobulle des entrepôts et des machines détaille le stock par gâteau (« G1 120 · G3 40 »).
 - **Produits** : boulette de pâte (pâte claire teintée) → petit gâteau sorti du four (muffin doré dans une caissette dont le liseré est à la couleur du gâteau) → gâteau royal du décorateur (deux étages à la couleur du gâteau, glaçage blanc qui coule, perles de crème, cerise).
-- **Enragement** : quand plus aucune galerie sûre n'est possible dans un gâteau, ses ouvrières (celles affectées à CE gâteau seulement) passent par paliers à l'enragement : elles l'attaquent par le dessus, crevant la croûte, quitte à provoquer des éboulements, jusqu'à ce qu'il soit entièrement mangé. Enragées, elles sont toujours sonnées par les éboulements mais **ne perdent pas leurs miettes**, et les blocs qui s'éboulent ne perdent rien non plus (ni vitesse ni force en plus). La gestionnaire affiche « ENRAGÉES ».
+- **Enragement** : dès que **la moitié** d'un gâteau est mangée (`RAGE_AT`), ses ouvrières (celles affectées à CE gâteau seulement) s'enragent d'un coup : elles l'attaquent par le dessus, quitte à provoquer des éboulements, jusqu'à la dernière miette. Enragées, elles sont toujours sonnées par les éboulements mais **ne perdent pas leurs miettes**. Un bloc qui s'éboule garde 88 % de ses miettes : le reste (`RAGE_LOOSE`) s'éparpille en miettes à ramasser. La gestionnaire affiche « ENRAGÉES ».
 - **La fève a une gravité** : jamais suspendue au-dessus du vide ; elle tombe entière et ce qu'elle portait s'effondre.
 - **Les ouvrières (comme les grues) mangent aussi le bloc de la fève** : vidé, il libère la fève, qui tombe au sol (« Une ouvrière a déterré la fève ! »). Les ouvrières peuvent donc manger 100 % d'un gâteau seules ; **seule la joueuse ramasse la fève et la rapporte au nid**. Quand c'est la joueuse qui creuse le bloc de la fève, ses miettes ne vont pas dans le sac : elles sont **vendues sur-le-champ**, comme une amande (« Fève +X »). Elles traversent la fève (elle ne bloque pas leurs galeries).
 - **Charge des ouvrières** : elles enchaînent les sections (en privilégiant les chantiers proches d'elles) jusqu'à remplir leur capacité (« Entraîner les ouvrières »), et ne rentrent plus après chaque section ; elles rentrent aussi si plus rien n'est creusable près d'elles. Rendement ×2,2 mesuré (à surveiller : on pourra réduire leur capacité).
@@ -754,3 +796,127 @@ Ce ne sont que des idées : **rien de ce qui suit n'est codé.**
 - **Guichets du nid** : un tapis n'entre que de face ; posé devant un guichet en arrivant en biais (bout de ligne), il se tourne tout seul vers le guichet.
 - **Flèches des machines** (verte = sortie, rouges = entrées) : visibles en mode construction, et 1 s après avoir tourné une machine.
 - **Caméra** : pas de zoom à la molette ; V fait défiler 3e personne proche → 3e personne large (construction) → vue fourmi.
+
+---
+
+## 22. Version 2.1 : la menace, la fin et la suite
+
+### Les araignées (`src/sim/war.ts`)
+- Premier raid **150 s** après l'ouverture du gâteau 2, puis un toutes les **240 à 380 s**, annoncé 14 s avant.
+- **Voleuse** : prend des pièces et s'enfuit. Abattue avant de quitter la nappe, elle rend tout.
+- **Tisseuse** : englue une machine 30 s. On l'arrache avec E, ou les guerrières s'en chargent.
+- **Brute** : lente, solide, frappe fort.
+- **Défense** : mordre soi-même, **guerrières** (bouclier-capsule et lance cure-dent), **canon à chantilly** (18 cases, ralentit, électrique). Sans courant ou englué, il ne tourne plus et sa poche pend vers le bas.
+- La joueuse a 5 cœurs. À zéro, ses sœurs la ramènent au nid et la moitié du sac est perdue. Rien ne la touche pendant qu'une fenêtre est ouverte.
+
+### Arachna, la vraie fin
+Les six fèves rapportées, le ciel s'assombrit et Arachna sort de sa grotte, derrière le nid. Trois attaques, toujours annoncées au sol en rouge : le coup au sol (sauter ou s'éloigner), la charge (sortir du couloir), les toiles (éviter les cibles). Elle s'essouffle ensuite : c'est là qu'elle prend le plus de dégâts. Le générique donne une à trois étoiles selon le temps.
+
+### Pique-niques sans fin (`src/sim/meta.ts`)
+- Après Arachna, on peut étaler une nouvelle nappe : tout repart de zéro, gains **×2,5** à chaque fois, et une **humeur** au choix parmi trois (sept en tout) change les règles.
+- La **gelée royale** gagnée paie neuf bonus permanents.
+- **25 objectifs** guident la partie, **3 défis par jour**, **29 succès** (+1 % de gains chacun), une **coccinelle dorée** de temps en temps, et des gains au ralenti pendant l'absence.
+
+### Miettes libres (`src/sim/loose.ts`)
+Les éboulements éparpillent de vrais morceaux qui roulent, se posent et se ramassent en passant dessus (260 au plus : au-delà, le plus ancien laisse sa place au nouveau, si bien qu'il en tombe toujours, enragement compris).
+
+### Coop (`src/net/`)
+La machine de l'hôte simule tout et vérifie chaque geste des invités. Un invité joue ses gestes tout de suite chez lui, puis l'hôte confirme. Tout est partagé : caisse, boutique, usine, araignées. La partie personnelle d'un invité n'est jamais touchée.
+
+## 23. Version 2.3 : CrazyGames et interface
+
+### Défense
+- Une guerrière sans vie **meurt** : elle bascule sur le dos, une marguerite pousse à sa place, et il faut la racheter. L'infirmerie donne jusqu'à 60 % de chances d'y échapper.
+- Avant la première fève, des **rôdeuses** isolées viennent voler (dès 1 500 pièces gagnées) : elles apprennent à mordre sans compter comme un raid.
+- La force des araignées suit le gâteau (×1,6), le nombre de raids (+6 % chacun, 27 au plus) et le pique-nique (+60 %).
+- Une fève se sent (indice) quand 8, 6, 15, 28, 36 ou 45 % du gâteau est mangé, selon le gâteau.
+
+### Bonus au choix
+- **Le goûter de la reine** : gains ×2 pendant 10 min, contre 1 gelée royale ou une vidéo (toutes les 15 min).
+- **Retour d'absence** : gains ×3 contre une vidéo, ou gains normaux avec le bouton de même taille.
+- **Renforts** : une vidéo remplace les guerrières tombées au dernier raid.
+
+### Publicités (`src/breaks.ts`)
+- Une pause publicitaire seulement après une fève, un trophée ou au début d'un pique-nique, après 4 min de jeu, puis 5 min d'écart au moins. Jamais pendant un combat, un vol ou en coop.
+- Un bouton vidéo n'apparaît que si une publicité a déjà répondu : aucun pendant le lancement d'essai, ni avec un bloqueur. Une vidéo refusée ou en erreur ne donne rien.
+- Le jeu se fige dès la demande et ne se tait qu'au démarrage de la publicité.
+
+### SDK (`src/core/crazy.ts`)
+Chargement, début et fin de jeu, sauvegarde, nom du compte, langue, type d'appareil, son coupé par le site, pourcentage de progression, salon et lien d'invitation, partie à plusieurs immédiate, mode hors ligne.
+
+### Relief des fourmis et des araignées (`src/render/bugs.ts`, décembre 2026)
+- Le relief est **sculpté dans la forme** au chargement, avec deux valeurs par sommet (creux, arête). Il ne coûte presque rien pendant le jeu, donc il est aussi visible en qualité basse.
+- Fourmi : trois niveaux de détail (environ 6 000, 1 700 et 600 triangles, contre 16 200, 2 200 et 640 avant). Le fichier `ant.glb` ne sert plus que pour la miette et le casque.
+- Araignée : deux niveaux (environ 7 100 et 1 850 triangles). Poils hérissés, arcade froncée, palpes, manchons de poils en dents de scie sur les pattes. Chaque sorte a sa parure : cornes de la tisseuse, épines de la brute, dards d'Arachna.
+- Scène d'essai (60 ouvrières, 24 araignées) : 42 % de triangles en moins en qualité basse, 26 % en qualité haute.
+
+## 24. Version 2.4 : confort et lieux
+
+### Terriers (`BURROWS` dans `cfg.ts`, forme dans `terrain.ts`, rendu dans `render/zones.ts`)
+- Deux terriers au pied des hautes herbes, un de chaque côté du nid, porche tourné vers le nid : butte, racines, toiles, cocons, écriteau. On n'y bâtit pas.
+- Avant un raid, un terrier s'agite pendant 14 s : des yeux s'allument, la terre vole, un repère « Elles sortent d'ici ! » le montre. Les araignées en sortent une à une. À partir du cinquième raid, elles sortent de deux terriers.
+- Une voleuse rentre dans le terrier le plus proche. Son butin n'est perdu qu'une fois sous terre.
+
+### Grotte d'Arachna (`CAVE` dans `cfg.ts`)
+- Une grande butte rocheuse derrière le nid, au bout d'une allée (entrée à 38 du nid, clairière `GLADE`), 30 de large et 12 de haut, avec une vraie galerie où l'on peut entrer. On n'y bâtit pas : un bâtiment déjà posé là est remboursé au chargement.
+- Quand Arachna s'annonce (45 s avant), huit yeux rouges s'ouvrent au fond et un repère montre la grotte. Elle en sort en 5 s, intouchable tant qu'elle n'est pas dehors.
+
+### Nid
+- Une cour de terre battue bordée de galets, un sentier vers le gâteau, un autre vers le bureau. Les galets s'effacent sous les bâtiments.
+- Trois guichets seulement (devant, gauche, droite) : celui de l'arrière est supprimé.
+
+### Taxi (`player/route.ts`)
+- Décollage et atterrissage à la verticale. La route survole ou contourne gâteaux, cloches, objets et hautes herbes ; la caméra suit derrière et passe aussi au-dessus. Il refuse de décoller d'une galerie ou de sous un objet.
+
+### Fève (`render/bean.ts`)
+- Figurine de porcelaine : haricot au visage peint, frise bleue à fleurs de la couleur du gâteau, filet d'or, couronne sertie. Portée sur le dos, elle suit la pose affichée de la fourmi, donc sans saccade, en coop aussi.
+
+### Devant le nid (suite de la 2.4)
+
+- La galette est reculée de 3 cases (`CAKE_POS[0].z = −3`) : plus de place pour bâtir entre elle et le nid. Une partie d'avant (`map` absent de la sauvegarde) retrouve la fourmi devant le nid ; les bâtiments qui n'ont plus leur place et les grues devenues trop loin sont remboursés au prix payé, avec un message.
+- La gestionnaire est devant le nid, à droite (en regardant la galette). Son bureau est réduit à 66 % (`MANAGER.s`).
+- Un bourdon attend devant le nid, à gauche, et un autre au pied de chaque gâteau sauf la galette, que celui du nid dessert déjà (`BEES`), sur une marguerite, à côté d'un poteau « TAXI ». Il dort jusqu'à la première fève, et tant que son gâteau est sous cloche.
+- Pour voler, on parle au bourdon (E, ou le bouton d'action) : il liste ses destinations, ou propose l'adoption. Il n'y a plus de bouton de vol dans la fenêtre Gâteaux. On atterrit à côté du bourdon d'arrivée.
+- Rien ne se bâtit sur le bureau ni sur les stations.
+
+### Panneau d'essai (développement seulement)
+
+`npm run dev`, puis **F9** en jeu : `src/admin.ts` ouvre un panneau pour donner de l'argent, régler les améliorations, débloquer ou croquer un gâteau, lancer un raid ou Arachna, se déplacer, accélérer le temps… Le jeu continue derrière. La partie est mise de côté avant le premier essai (« Revenir à cette partie »). Rien de tout cela n'est dans le jeu publié.
+
+### Caméra dans la pâte, bonus lisibles, insectes (suite de la 2.4)
+
+- Quand la caméra se retrouve dans un gâteau, il reste **plein** : la pâte coupée est peinte devant elle (`CAP_GLSL`), percée du seul halo autour de la fourmi. Le halo part de tout l'écran et se referme à mesure que la caméra s'enfonce (`CameraRig.capping`). La souris vise alors ce qui est devant la fourmi.
+- La fève enfouie n'est affichée que si une face de son bloc est à l'air libre. Rayon de ramassage : 1,9 (`FEVE_R`, 2,2 avant).
+- **Tes bonus actifs** (`src/ui/bonus.ts`) : pique-niques terminés, humeur en cours, bonus permanents et succès, chacun avec son effet total. Au survol du bouton « Bonus » en haut, et en tête de la fenêtre Gelée royale. L'humeur ne vaut que pour le pique-nique en cours.
+- Le bourdon et la coccinelle dorée sont dessinés dans `src/render/critters.ts` (fourrure affichée à moins de 32 cases).
+
+## 25. Version 2.5 : gourmandise, garde-robe et lumière (28/12/2026)
+
+### Friandises dans la pâte (`SWEETS`, `sweet()` dans `sim/cake.ts`, `render/sweets.ts`)
+
+- Des **cerises confites**, **noisettes caramélisées** et **étoiles en sucre** sont cachées dans chaque gâteau (un bloc sur 70 ; un sur 30 près du bord du premier gâteau, pour en trouver une dès les premières minutes). Leur place est calculée, pas tirée au hasard : la même pour tous en coop, sans rien envoyer.
+- On les voit briller dans la paroi dès qu'elles affleurent. Il faut les croquer soi-même ; elles sont payées aussitôt. L'étoile donne en plus tous les gains ×3 pendant 12 s.
+- Une friandise mangée ou tombée ne revient jamais (`t` dans la sauvegarde).
+
+### Croquer en rythme
+
+- Chaque bouchée enchaînée monte d'un ton ; **la huitième compte double** (`COMBO`). Une pause casse le rythme.
+
+### Garde-robe (`sim/hats.ts`, `render/hats.ts`)
+
+- **12 chapeaux** : dix se gagnent en jouant (friandises, fève, araignées, bâtiments…), deux sont dans les cadeaux. Ils ne donnent aucun bonus. Onglet « Ma fourmi », avec la couleur. En coop, chacun voit ceux des autres.
+
+### Cadeau du jour (`GIFTS`)
+
+- Un cadeau par jour de jeu, sur un cycle de sept, en haut des Objectifs. **Sauter un jour ne fait rien perdre.** Signalé par une pastille et un seul message par visite, après les premiers objectifs.
+
+### Image (`render/post.ts`)
+
+- Lointain flou façon photo macro, halo sur ce qui brille, teintes chaudes et froides, coins assombris. La qualité « Rapide » garde seulement les contours et les teintes.
+- Pollen le jour, **lucioles le soir**. Les fourmis clignent des yeux.
+- Dans la pâte, le halo est plus large et la lampe plus forte : on voit la galerie, la cible et les friandises d'un coup d'œil.
+- Arrivée en jeu plus basse et plus proche : la fourmi au pied d'un mur de gâteau.
+
+### Téléphone
+
+- En hauteur, seul l'onglet ouvert garde son nom ; le conseil « tourne ton téléphone » ne cache plus la fourmi.

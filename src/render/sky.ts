@@ -65,7 +65,9 @@ export function buildSky(r: THREE.WebGLRenderer, scene: THREE.Scene) {
     decl: 'VARY vec3 vD;', fdecl: `uniform sampler2D uSky; ${GRADIENT}`,
     vert: 'vD = P; M = mat4(1.); P = P * 1800. + cameraPosition;',
     frag: `vec3 d = normalize(vD); float sd = max(dot(d, uSunDir), 0.); s.col = skyBase(d, sd);
-      if (d.y > 0.) s.col = clouds(s.col, texture(uSky, octa(d)).rgb, d, sd);
+      float ca = cos(uTime * .0035), sa = sin(uTime * .0035); vec3 dr = vec3(ca * d.x + sa * d.z, d.y, ca * d.z - sa * d.x);   // les nuages dérivent
+      if (d.y > 0.) s.col = clouds(s.col, texture(uSky, octa(dr)).rgb, d, sd);
+      vec3 eve = s.col * vec3(.5, .27, .42) + vec3(1., .3, .09) * pow(1. - clamp(d.y, 0., 1.), 5.) * (.35 + .5 * pow(sd, 3.)); s.col = mix(s.col, eve, uDusk);
       s.col = mix(s.col, vec3(6., 5.9, 5.4), smoothstep(.9993, .99965, sd)); ink = 0.;`,
   }));
   dome.frustumCulled = false; dome.renderOrder = 4;   // après l'opaque : seuls les pixels encore vides sont calculés

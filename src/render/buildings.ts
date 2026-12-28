@@ -10,9 +10,10 @@ import { Building, DX, DZ, Factory, hasInputs, hasOutput, isBig } from '../sim/f
 import type { GameState } from '../sim/game';
 import { groundAt } from '../sim/terrain';
 import { tint, type AntSwarm } from './ants';
-import { glassMat, markShadows, propMat, surf } from './gfx';
+import { glassMat, markShadows, propMat, solidMat, surf } from './gfx';
 import { itemGeo, itemMat } from './items';
 import { Builder, defMat, geo, hasGeo, marker } from './models';
+import { BAG_DOWN, BAG_UP, BAG_Y, cannonBag, cannonBase, cannonTop } from './cannon';
 import { Pool, at } from './pool';
 import type { World } from './world';
 
@@ -38,7 +39,7 @@ export const arrowMat = () => (_arrow ??= surf({
 const GREEN = new THREE.Color('#0fbf2c'), RED = new THREE.Color('#e8140c');
 // flèches d'une machine, en repère local : (x, z, orientation, sortie ?)
 export function portArrows(t: BuildType): [number, number, number, boolean][] {
-  const R = 0.8 + 1.05 * (isBig(t) ? 1 : t === 'wheel' || t === 'harv' ? 0.5 : 0), l: [number, number, number, boolean][] = [], p = portsOf(t);
+  const R = 0.8 + 1.05 * (isBig(t) ? 1 : t === 'wheel' || t === 'harv' || t === 'cream' ? 0.5 : 0), l: [number, number, number, boolean][] = [], p = portsOf(t);
   if (hasOutput(t)) l.push(p.length ? [p[0][0], p[0][1] - 0.85, 0, true] : [0, -R, 0, true]);
   if (hasInputs(t)) l.push([R, 0, Math.PI / 2, false], [-R, 0, -Math.PI / 2, false], [0, R, 0, false]);
   return l;
@@ -59,7 +60,7 @@ const bandMat = () => surf({
 });
 const uBelt = { value: 0 };
 
-interface Anim { yaw: number; trolley: number; rot: number }
+interface Anim { yaw: number; trolley: number; rot: number; pitch: number }
 interface Slide { t: number; type: ItemType; spin: number; cake: number }
 
 export class BuildingsView {
@@ -83,6 +84,7 @@ export class BuildingsView {
       S(n);
       if (hasGeo(n + '~glass')) this.stat[n + '~glass'] = new Pool(scene, geo(n + '~glass'), glassMat(), { order: 5, extra: false });
     }
+    this.stat.cream_base = new Pool(scene, cannonBase(), pm, { shadow: 'static', extra: false });
     const bm = bandMat();
     for (const n of ['s', 'l', 'r']) this.stat['band_' + n] = new Pool(scene, geo('belt_band_' + n), bm);
     const D = (n: string, g: THREE.BufferGeometry, m: THREE.Material = pm, far?: string) => { this.dyn[n] = new Pool(scene, g, m, { far: far && hasGeo(far) ? geo(far) : null, dist: 24, shadow: m === pm ? 'moving' : null, extra: m !== pm && m !== glassMat(), order: m === glassMat() ? 5 : 0 }); };
@@ -90,6 +92,7 @@ export class BuildingsView {
       D(n, geo(n), pm, n + '~far');
       if (hasGeo(n + '~glass')) D(n + '~glass', geo(n + '~glass'), glassMat());
     }
+    D('cream_top', cannonTop()); D('cream_bag', cannonBag());
     const one = (g: THREE.BufferGeometry, m: number) => new Builder().add(g, new THREE.Matrix4(), m).build();
     D('hook', one(new THREE.TorusGeometry(0.05, 0.015, 8, 20).rotateX(Math.PI / 2), defMat('#f2c21c', { rough: 0.4 })));
     D('cable', one(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), defMat('#3a3836', { metal: 0.6, rough: 0.4 })));
@@ -104,7 +107,7 @@ export class BuildingsView {
     // guichets : tunnel de terre, rampe qui plonge sous le nid et se fond dans le noir
     this.docks = NEST_DOCKS.map(d => { const x = d.x + 0.5, z = d.z + 0.5, y = groundAt(x, z), yaw = Math.atan2(d.ox, d.oz); return { x, y, z, yaw, m: at(x, y, z, yaw).clone() }; });
     for (const n of ['dock_mound', 'dock_stones', 'dock_frame', 'dock_lantern', 'dock_floor']) if (hasGeo(n)) {
-      const p = new Pool(scene, geo(n), pm, { shadow: 'static', extra: false });
+      const p = new Pool(scene, geo(n), solidMat(), { shadow: 'static', extra: false });
       for (const d of this.docks) p.add(d.m);
       p.flush(new THREE.Vector3());
     }
@@ -146,7 +149,7 @@ export class BuildingsView {
         if (nb?.type === 'belt' && (nb.dir & 1) !== (b.dir & 1)) S.band_s.add(m.multiply(this.B.makeScale(1, 0.98, 0.13).setPosition(0, 0, -0.56)), on, 1, 1);
         continue;
       }
-      const base = { harv: 'crane_base', wheel: 'wheel_base', store: 'store_base', comp: 'comp_base', oven: 'oven_base', deco: 'deco_base' }[b.type];
+      const base = { harv: 'crane_base', wheel: 'wheel_base', store: 'store_base', comp: 'comp_base', oven: 'oven_base', deco: 'deco_base', cream: 'cream_base' }[b.type];
       m.copy(at(b.cx, y, b.cz, yaw));
       S[base].add(m); S[base + '~glass']?.add(m);
       portsOf(b.type).forEach(([px, pz, py], i) => {
@@ -255,9 +258,9 @@ export class BuildingsView {
   }
 
   private animate(b: Building, dt: number, time: number, range: number) {
-    const D = this.dyn, y = groundAt(b.cx, b.cz), yaw = yawOf(b.dir), m = new THREE.Matrix4().copy(at(b.cx, y, b.cz, yaw)), work = b.state === 'ok' && b.powered, T = this.T, B = this.B;
+    const D = this.dyn, y = groundAt(b.cx, b.cz), yaw = yawOf(b.dir), m = new THREE.Matrix4().copy(at(b.cx, y, b.cz, yaw)), work = b.state === 'ok' && b.powered && b.web <= 0, T = this.T, B = this.B;
     let an = this.anims.get(b.id);
-    if (!an) this.anims.set(b.id, (an = { yaw, trolley: -3, rot: 0 }));
+    if (!an) this.anims.set(b.id, (an = { yaw, trolley: -3, rot: 0, pitch: BAG_DOWN }));
     const fl = this.flash.get(b.id) ?? 0;
     if (fl > 0) this.flash.set(b.id, fl - dt);
     if (this.showArrows || fl > 0) for (const [x, z, r, out] of portArrows(b.type)) { const c = out ? GREEN : RED; D.arrow.add(T.copy(m).multiply(at(x, 0.1, z, r, out ? 1.25 : 1.1)), c.r, c.g, c.b); }
@@ -288,7 +291,7 @@ export class BuildingsView {
         break;
       }
       case 'wheel':
-        an.rot = (an.rot + dt * 2.6) % TAU;
+        an.rot = (an.rot + (b.web > 0 ? 0 : dt * 2.6)) % TAU;
         T.copy(m).multiply(B.makeTranslation(0, AXLE, 0)).multiply(B.makeRotationX(an.rot));
         D.wheel_rotor.add(T); D['wheel_rotor~glass']?.add(T);
         if (Math.sin(time * 9) > -0.6) D.wheel_bulb.add(m);
@@ -301,6 +304,19 @@ export class BuildingsView {
           const c = tint(crumbColor(dom)); D.store_pile.add(T.copy(m).multiply(B.makeScale(r, 0.15 + 1.35 * k, r).setPosition(0, 0.36, 0)), c.r, c.g, c.b);
         }
         this.operator('store', m, 0.6, time + b.id, b.anim > 0.5 ? 1 : 0);
+        break;
+      }
+      case 'cream': {
+        // sans courant (ou prise dans une toile), elle ne bouge plus et pique du nez
+        const on = b.state === 'ok' || b.state === 'idle';
+        if (on && b.aim) an.yaw = lerpAngle(an.yaw, Math.atan2(b.cx - b.aim.x, b.cz - b.aim.z), Math.min(1, dt * 9));
+        else if (on) an.yaw = lerpAngle(an.yaw, yaw + 0.7 * Math.sin(time * 0.5 + b.id), Math.min(1, dt * 1.5));
+        if (b.state !== 'ok') b.aim = null;
+        an.pitch += ((on ? BAG_UP : BAG_DOWN) - an.pitch) * Math.min(1, dt * (on ? 4 : 2.2));
+        const back = b.anim * b.anim * 0.28, sx = Math.sin(an.yaw), sz = Math.cos(an.yaw);
+        D.cream_top.add(at(b.cx, y, b.cz, an.yaw));
+        D.cream_bag.add(T.copy(at(b.cx + sx * back, y + BAG_Y, b.cz + sz * back, an.yaw, 1 + 0.06 * b.anim, 1 - 0.05 * b.anim, 1)).multiply(B.makeRotationX(an.pitch)));
+        this.ants.add({ x: b.cx + sx * 1.05, y: y + 0.12, z: b.cz + sz * 1.05, yaw: an.yaw + Math.PI, scale: 0.55, time: on ? time + b.id : b.id, color: OPERATOR, helmet: true, bite: b.anim });
         break;
       }
       case 'comp':

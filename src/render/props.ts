@@ -3,21 +3,21 @@
 // construction), triangles exacts (joueuse, caméra), obstacles fixes.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from 'three';
-import { BLANKET, CAKE_POS, CAKE_R, CLOCHE_R, MANAGER, NB_CAKES, NEST, NEST_DOCKS } from '../core/cfg';
+import { BEES, BLANKET, CAKE_POS, CAKE_R, CLOCHE_R, MANAGER, NB_CAKES, NEST, NEST_DOCKS } from '../core/cfg';
 import { BVH } from '../core/bvh';
 import { mulberry } from '../core/math';
 import { door, setPropObstacles, type P2 } from '../sim/layout';
 import { PLATE_OUTER_R, props as hooks } from '../sim/terrain';
 import { Builder, defMat, geo, hasGeo, trisOf } from './models';
 
-// [nom, x, z, rotation]
-export const PLACED: [string, number, number, number][] = [
+// [nom, x, z, rotation, taille]
+export const PLACED: [string, number, number, number, number?][] = [
   ['basket', 30, -248, 0.35], ['bowl', 34, -88, 0], ['fruit_salad', 131, -267, 0.4], ['napkin', -44, -78, -0.35],
   ['fork', -55, -72, -0.35 + 0.785], ['glass', -73, -25, 0.8], ['bottle', -54, -234, 0], ['crown', -165, -147, 0.3],
   ['jar', -101, -175, 0], ['cherries', 138, -112, 0.6], ['sugar', 42, -150, 0.2], ['cork', 68, 2, 0.7],
   ['cherry', -132, -12, 0], ['knife', -140, 30, 0.2], ['spoon', -78, -198, 1.6],
   ['leaf_dry', -196, -285, 0.9], ['leaf_dry', -202, -195, -0.6], ['leaf_dry', 183, -194, 2.2], ['leaf_dry', -200, -119, 1.3],
-  ['desk', MANAGER.x, MANAGER.z, 0], ['chair', MANAGER.x, MANAGER.z + 2.15, Math.PI],
+  ['desk', MANAGER.x, MANAGER.z, 0, MANAGER.s], ['chair', MANAGER.x, MANAGER.z + 2.15 * MANAGER.s, Math.PI, MANAGER.s],
 ];
 const STREAMERS: [number, number, number, number][] = [[-96, -290, 0, 70], [-164, 6, 2.1, 45], [168, -86, 1.4, 60], [100, 22, 0, 55]];
 
@@ -74,7 +74,7 @@ function heightDisc(x: number, z: number, r: number) {
   return m;
 }
 
-// ───── Obstacles fixes (panneaux, tunnels des guichets, poteaux du portique) ─────
+// ───── Obstacles fixes (panneaux, bourdons, tunnels des guichets, poteaux du portique) ─────
 const circles: [number, number, number][] = [], rects: [number, number, number, number, number][] = [];
 export function signOf(k: number) {
   const c = CAKE_POS[k], d = k === 0 ? NEST : door(k), dx = d.x - c.x, dz = d.z - c.z, l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l;
@@ -83,6 +83,7 @@ export function signOf(k: number) {
 }
 for (let k = 0; k < NB_CAKES; k++) { const s = signOf(k); rects.push([s.x, s.z, 1.9, 0.4, s.yaw]); }
 for (const d of NEST_DOCKS) for (const e of [1.3, 2.3]) circles.push([d.x + 0.5 - d.ox * e, d.z + 0.5 - d.oz * e, 0.9]);
+for (const b of BEES) circles.push([b.x, b.z, 0.8]);
 circles.push([NEST.x - 4.2, NEST.z - 4.2, 0.35], [NEST.x + 4.2, NEST.z - 4.2, 0.35]);
 export function blockedFixed(x: number, z: number, r: number): boolean {
   for (const [cx, cz, cr] of circles) if ((x - cx) ** 2 + (z - cz) ** 2 < (cr + r) ** 2) return true;
@@ -102,8 +103,8 @@ export const streamerGeos: THREE.BufferGeometry[] = [];
 
 export function buildProps() {
   const soup: number[] = [], obs: { x: number; z: number; r: number }[] = [], up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3();
-  for (const [name, x, z, rot] of PLACED) {
-    const m = new THREE.Matrix4().makeRotationAxis(up, rot).setPosition(x, 0, z), T: number[] = [], parts = [name, name + '~glass'].filter(hasGeo);
+  for (const [name, x, z, rot, size = 1] of PLACED) {
+    const m = new THREE.Matrix4().makeRotationAxis(up, rot).scale(new THREE.Vector3(size, size, size)).setPosition(x, 0, z), T: number[] = [], parts = [name, name + '~glass'].filter(hasGeo);
     for (const p of parts) trisOf(geo(p), m, T);
     if (name === 'fork') {
       // posée sur la serviette : elle descend jusqu'à toucher

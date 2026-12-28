@@ -15,6 +15,8 @@ export const BELT_TOP = 0.34;
 const MACHINE_H = 1.5;
 // le corps : trois capsules verticales le long du cap (tête, thorax, gastre) : z, rayon, hauteur
 const PARTS = [[0.36, 0.15, 0.5], [0.04, 0.14, 0.44], [-0.3, 0.17, 0.5]];
+// dans une galerie : un corps ramassé, le même dans tous les sens. Il tourne et glisse sans jamais accrocher les bosses
+const SLIM = [[0, 0.24, 0.42]];
 
 export class Physics {
   private T = new Float32Array(9 * 512); private n = 0;
@@ -59,10 +61,10 @@ export class Physics {
     if (!hit) for (const c of this.cakes) if (c.near(x, z, r)) c.tris(x - r, y - r, z - r, x + r, y + r, z + r, f);
     return hit;
   }
-  collides(x: number, y: number, z: number, yaw: number): boolean {
+  collides(x: number, y: number, z: number, yaw: number, slim = false): boolean {
     if (y < -0.01) return true;
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
-    for (const [pz, r, h] of PARTS) {
+    for (const [pz, r, h] of slim ? SLIM : PARTS) {
       const bx = x + sy * pz, by = y + 0.01, bz = z + cy * pz, k = r * 0.7;
       const g = Math.max(baseGroundAt(bx, bz), baseGroundAt(bx + k, bz), baseGroundAt(bx - k, bz), baseGroundAt(bx, bz + k), baseGroundAt(bx, bz - k));
       if (by < g - 0.02) return true;

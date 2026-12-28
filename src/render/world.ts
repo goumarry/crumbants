@@ -10,9 +10,13 @@ import type { GameState } from '../sim/game';
 import { BOARD_H, PLATE_TOP, edgeDist, grassHeightAt, inClearing, nestH, ringOf } from '../sim/terrain';
 import { GLASS_FRAG, U, castShadow, gfx, markShadows, propMat, surf } from './gfx';
 import { Builder, defMat, geo, hasGeo, model } from './models';
+import { addLabel } from './labels';
+import { DIRT, branch, buildNest } from './nest';
+import { ZONE, ZONE_FRAG, bareAt } from './zones';
 import { confetti, heightGrid, placedProps, propHeight, signOf, streamerGeos } from './props';
 
 const GW = 1024;  // carte d'ombre de contact au sol
+const CLOCHE_H = 37;
 export class World {
   readonly cloches = new Map<number, THREE.Object3D>();
   private grass = new THREE.Group();
@@ -35,7 +39,7 @@ export class World {
     // bureau, tunnels des guichets et pourtour des machines : herbe absente
     const put = (x: number, z: number) => { const o = (z - OZ) * 448 + x - OX; if (!this.occ[o]) this.occ[o] = 140; };
     const mx = Math.floor(MANAGER.x), mz = Math.floor(MANAGER.z);
-    for (let z = -2; z <= 3; z++) for (let x = -3; x <= 3; x++) put(mx + x, mz + z);
+    for (let z = -1; z <= 2; z++) for (let x = -2; x <= 2; x++) put(mx + x, mz + z);
     for (const d of NEST_DOCKS) for (let k = -1; k <= 3; k++) for (let s = -1; s <= 1; s++) put(d.x - d.ox * k + (d.oz ? s : 0), d.z - d.oz * k + (d.ox ? s : 0));
     for (const [x, z] of grown) put(x, z);
     this.occTex.needsUpdate = true;
@@ -47,7 +51,7 @@ export class World {
       float contact(vec2 p) { return textureLod(uGround, (p - uGroundRect.xy) / uGroundRect.zw, 0.).r; }
       float built(vec2 p) { return textureLod(uOcc, (p - vec2(${OX}., ${OZ}.)) / 448., 0.).r; }`;
     const meadow = new THREE.Mesh(frameGeo(), surf({
-      fdecl: GROUND,
+      fdecl: GROUND + DIRT + ZONE,
       frag: `vec2 p = W.xz; float a = fbm(p * .04), b = fbm(p * .5), px = length(fwidth(p));
         s.col = mix(vec3(.047, .214, .014), vec3(.180, .448, .033), smoothstep(.25, .75, a)) * (.88 + .22 * b);
         #if QUALITY > 0
@@ -62,6 +66,8 @@ export class World {
         }
         #endif
         s.col = mix(s.col, vec3(.17, .107, .033) * (.8 + .4 * b), smoothstep(.68, .82, fbm(p * .15 + 3.)) * .45);
+        // cour du nid, sentiers et parvis des terriers
+        ${ZONE_FRAG}
         s.rough = .92; s.spec = .15; s.sss = .15; s.ao = contact(p) * (1. - .45 * built(p)); s.col *= mix(.55, 1., s.ao); ink = 0.;`,
     }));
     meadow.position.y = -0.03;
@@ -74,11 +80,20 @@ export class World {
       frag: `vec2 wp = W.xz, p = wp / 9., fw = fwidth(p); float k = stripe(p.x, fw.x) + stripe(p.y, fw.y);
         const vec3 cream = vec3(.98, .89, .75), red = vec3(.64, .012, .018);
         s.col = mix(cream, vec3(.86, .26, .2), clamp(k, 0., 1.)); s.col = mix(s.col, red, clamp(k - 1., 0., 1.));
-        vec2 t = wp * 6.; float far = smoothstep(.1, .35, max(fwidth(t.x), fwidth(t.y))), tw = sin((t.x + t.y) * 3.14159) * .5 + .5;
-        float slub = n2(vec2(t.x * .15, floor(t.y))) * .5 + n2(vec2(floor(t.x), t.y * .15)) * .5;
+        vec2 t = wp * 10.; float far = smoothstep(.03, .13, max(fwidth(t.x), fwidth(t.y))), tw = sin((t.x + t.y) * 3.14159) * .5 + .5;
+        float slub = textureLod(uNoise, vec3(t.x * .15, floor(t.y), 5.3) * .0625, 0.).r * .5 + textureLod(uNoise, vec3(floor(t.x), t.y * .15, 5.3) * .0625, 0.).r * .5;
         s.col *= .95 + .06 * mix(tw * .6 + slub * .4, .5, far); s.col *= .95 + .07 * fbm(wp * .25);
         s.rough = .9; s.spec = .25; s.rim = .15; s.ao = contact(wp) * (1. - .5 * built(wp)); s.col *= mix(.6, 1., s.ao);
-        float q = (tw - .5) * .22 * (1. - far); if (G.y > .9) N = normalize(vec3(-q, 1., -q));`,
+        float q = (tw - .5) * .16 * (1. - far); if (G.y > .9) {
+          N = normalize(vec3(-q, 1., -q));
+          #if QUALITY > 0
+          // faux plis du tissu : crêtes douces, plus claires d'un côté que de l'autre
+          // (ondes calculées : dériver une texture 8 bits laissait des points sombres de près)
+          float f1 = abs(sin(wp.x * .117 + 1.9 * sin(wp.y * .049 + .6)) + .8 * sin(wp.y * .083 - 1.4 * sin(wp.x * .037))), f2 = abs(sin((wp.x + wp.y) * .071 + 2.1 * sin((wp.x - wp.y) * .043 + 2.)) + .9 * sin((wp.x - wp.y) * .092 + 1.));
+          float fold = 1.5 * (1. - smoothstep(0., .3, f1)) + 1. - smoothstep(0., .24, f2);
+          N = bump(N, W, fold * .55); s.col *= .97 + .035 * fold;
+          #endif
+        }`,
     });
     const blanket = new THREE.Mesh(new THREE.PlaneGeometry(w, d, 12, 12).rotateX(-Math.PI / 2), cloth);
     blanket.position.set(cx, 0, cz);
@@ -109,18 +124,24 @@ export class World {
     const mat = surf({
       vlit: true, side: THREE.DoubleSide, unlit: true,
       decl: 'VARY vec3 vCol; VARY float vU;',
-      vdecl: `in vec4 iA, iB; uniform sampler2D uOcc; // iA : x, z, orientation, inclinaison · iB : hauteur, largeur, teinte, chaleur`,
+      vdecl: `in vec4 iA, iB; uniform vec4 uLay; uniform sampler2D uOcc; // iA : x, z, orientation, inclinaison · iB : hauteur, largeur, teinte, chaleur`,
       vert: `float t = P.y, hh = iB.x; vec3 root = vec3(iA.x, -.05, iA.y);
         vec2 ou = (root.xz - vec2(${OX}., ${OZ}.)) / 448.; float occ = 0.;
         for (int k = 0; k < 4; k++) occ = max(occ, textureLod(uOcc, ou + (vec2(k & 1, k >> 1) - .5) * (.9 / 448.), 0.).r);
         float keep = 1. - smoothstep(.05, .5, occ); hh *= keep;
+        float lay = 1.;
+        if (uLay.w > 0.) { // les brins qui cachent la fourmi se tassent
+          vec3 ca = uLay.xyz - cameraPosition, cq = root + vec3(0., min(hh, cameraPosition.y), 0.) - cameraPosition; float L = length(ca); ca /= L; float ct = dot(cq, ca);
+          float lat = length((cq - ca * ct).xz) / (.35 * L + max(ct, 0.)) * L / uLay.w; // cône élargi près de la caméra
+          lay = mix(1., min(1., .3 / max(hh, .01)), (1. - smoothstep(.8, 1.4, lat)) * smoothstep(L + .1, L - .7, ct)); hh *= lay;
+        }
         vec2 dir = vec2(sin(iA.z), cos(iA.z)), sd = vec2(dir.y, -dir.x);
         float gust = sin(root.x * .05 + uTime * .6) * .5 + sin(root.z * .043 - uTime * .45) * .5;
         float sway = (sin(uTime * 1.3 + root.x * .35 + root.z * .27) * .5 + gust * .3 + .25) * .045;
         vec2 away = root.xz - uPlayer.xz; float d = length(away);
         vec2 off = dir * (iA.w * t + .18 * t * t * min(1., iB.y)) + vec2(.94, .33) * sway * t * t * 1.6;
         if (d < 3. && uPlayer.y < 1.5) off += away / max(d, .01) * (1. - d / 3.) * .6 * t * t;
-        P = root + vec3(sd.x, 0., sd.y) * P.x * iB.y * keep + vec3(off.x, t - dot(off, off) * .4, off.y) * hh; M = mat4(1.);
+        P = root + vec3(sd.x, 0., sd.y) * P.x * iB.y * keep * sqrt(lay) + vec3(off.x, t - dot(off, off) * .4, off.y) * hh; M = mat4(1.);
         N = normalize(vec3(-dir.x, 1.1, -dir.y)); vU = position.x * 2.;
         vec3 col = vec3(.085, .30, .018) * vec3(iB.z * (.88 + .3 * iB.w), iB.z * (1. + .04 * iB.w), iB.z * (1.05 - .25 * iB.w));
         float sh = sunShadow(root + vec3(0., min(hh, 2.) * .5 + .1, 0.), vec3(0., 1., 0.)), nl = dot(N, uSunDir);
@@ -139,12 +160,12 @@ export class World {
     const band = 112, x0 = BLANKET.x0 - band, x1 = BLANKET.x1 + band, z0 = BLANKET.z0 - band, z1 = BLANKET.z1 + band + 20;
     for (let n = 0, tries = 0, max = 60000 * dens; n < max && tries < max * 40; tries++) {
       const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0), h = grassHeightAt(x, z);
-      if (h <= 0 || inClearing(x, z) || -edgeDist(x, z) > band || rnd() > clamp((3 / h) ** 1.5, 0.015, 1)) continue;
+      if (h <= 0 || inClearing(x, z) || -edgeDist(x, z) > band || rnd() > clamp((3 / h) ** 1.5, 0.015, 1) || (z > 44 && (bareAt(x, z) > 0.3 || Math.hypot(x - 34, z - 74) < 7))) continue; // place à la grotte, et à la caméra de l'arrivée
       add(x, z, h * (0.75 + 0.5 * rnd())); n++;
     }
-    for (let n = 0, tries = 0, max = 90000 * dens; n < max && tries < max * 40; tries++) {
-      const x = -62 + rnd() * 124, z = BLANKET.z1 - 1 + rnd() * 32;
-      if (!inClearing(x, z) || edgeDist(x, z) > -0.4 || Math.hypot(x - NEST.x, z - NEST.z) < NEST_KEEP_R - 0.4 || propHeight(x, z) > 0.05) continue;
+    for (let n = 0, tries = 0, max = 104000 * dens; n < max && tries < max * 40; tries++) {
+      const x = -62 + rnd() * 124, z = BLANKET.z1 - 1 + rnd() * 58;
+      if (!inClearing(x, z) || edgeDist(x, z) > -0.4 || Math.hypot(x - NEST.x, z - NEST.z) < NEST_KEEP_R - 0.4 || propHeight(x, z) > 0.05 || rnd() < bareAt(x, z) * 1.15 - 0.1) continue;
       add(x, z, grassHeightAt(x, z) * (0.7 + 0.6 * rnd())); n++;
     }
     for (const { A, B } of tiles.values()) {
@@ -163,17 +184,8 @@ export class World {
 
   // ───── Fourmilière ─────
   private nest() {
-    const soil = surf({
-      decl: 'VARY vec3 vC;', vdecl: 'in vec4 extra; in vec2 mat;', vert: 'vC = extra.rgb / 255.; vC *= mix(.6, 1., mat.y);',
-      frag: `float g = vn(W * 9.), c = vn(W * 2.5), peb = smoothstep(.8, .9, vn(W * 7. + 11.));
-        s.col = vC * (.75 + .3 * g + .2 * c); s.col = mix(s.col, vec3(.26, .19, .12) * (.8 + .3 * g), peb);
-        float hr = length(W.xz - vec2(${NEST.x}, ${NEST.z})), hole = 1. - smoothstep(.5, 1.35, hr); s.col *= mix(1., .04, hole); s.ao = 1. - hole * .9;
-        s.rough = mix(.95, .6, peb); N = bump(N, W, g * .03 + peb * .03);`,
-    });
-    const dome = new THREE.Mesh(geo('nest_dome'), soil), deco = new THREE.Mesh(geo('nest_deco'), propMat());
-    dome.position.set(NEST.x, 0, NEST.z); deco.position.copy(dome.position);
-    this.scene.add(dome, deco); castShadow(dome); castShadow(deco);
-    this.scene.add(beam(NEST.x, 1.6, NEST.z, 26, 1.6, 0.9, '#ffb070', 0.09));
+    buildNest(this.scene, halo);
+    this.scene.add(beam(NEST.x, 3.8, NEST.z, 26, 1.6, 0.9, '#ffb070', 0.09));
   }
 
   // ───── Assiettes de porcelaine, avec la pâte tassée qui sert de sol aux galeries ─────
@@ -208,7 +220,7 @@ export class World {
           s.col = mix(s.col, mix(cBase * 1.25, cCrumb, h21(gi + 9.)) * (.8 + .25 * n2(q * 40.)), m);
           s.col *= 1. - .25 * (1. - smoothstep(sz, sz * 1.6, d)) * has * (1. - m); h += m * .6 * (1. - d / max(sz, 1e-3));
           vec2 t = p * 18.; float sug = step(.96, h21(floor(t))) * (1. - smoothstep(.05, .14, length(fract(t) - .5))) * (1. - smoothstep(.02, .06, px));
-          s.col = mix(s.col, vec3(1., .96, .83), sug); s.rough = mix(.85, .2, sug); s.glow = vec3(.25, .22, .18) * sug; s.ao = .8; N = bump(N, W, h * .06);`,
+          s.col = mix(s.col, vec3(1., .96, .83), sug); s.col *= mix(vec3(1.), vec3(.85, .55, .38), min(1., uLampCol.x) * smoothstep(3., 13., distance(W, uPlayer))); s.rough = mix(.85, .2, sug); s.glow = vec3(.25, .22, .18) * sug; s.ao = .8; N = bump(N, W, h * .06);`,
       }));
       floor.position.set(p.x, BOARD_H + 0.006, p.z);
       this.scene.add(floor);
@@ -220,9 +232,12 @@ export class World {
     const glass = surf({ transparent: true, unlit: true, side: THREE.DoubleSide, frag: GLASS_FRAG('vec3(.7, .88, 1.)', '.05') });
     const gold = defMat('#e8bd52', { kind: 5, rough: 0.22, metal: 0.9, bump: 0 });
     for (const K of this.game.cakes) {
-      const g = new THREE.Group(), h = new THREE.Mesh(new THREE.SphereGeometry(CLOCHE_R, 72, 24, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.45, 1), glass);
-      h.geometry.computeVertexNormals(); h.renderOrder = 6;
-      const b = new Builder().at(new THREE.SphereGeometry(2.6, 28, 20), gold, 0, CLOCHE_R * 0.45 + 1.6, 0, 0, 0, 0, 1, 0.81, 1).at(new THREE.TorusGeometry(CLOCHE_R + 0.05, 0.45, 10, 96), gold, 0, 0.2, 0, Math.PI / 2);
+      // parois droites plus hautes que les garnitures, puis un dôme : le gâteau ne touche jamais le verre
+      const prof = [new THREE.Vector2(CLOCHE_R + 0.5, 0), new THREE.Vector2(CLOCHE_R, 0.7), new THREE.Vector2(CLOCHE_R, 6), new THREE.Vector2(CLOCHE_R, 12)];
+      for (let i = 0; i <= 26; i++) { const a = (i / 26) * (Math.PI / 2); prof.push(new THREE.Vector2(Math.max(0.01, CLOCHE_R * Math.cos(a) ** 0.82), 17 + (CLOCHE_H - 17) * Math.sin(a))); }
+      const g = new THREE.Group(), h = new THREE.Mesh(new THREE.LatheGeometry(prof, 96), glass);
+      h.renderOrder = 6;
+      const b = new Builder().at(new THREE.SphereGeometry(2.4, 32, 22), gold, 0, CLOCHE_H + 3.1, 0, 0, 0, 0, 1, 0.86, 1).at(new THREE.LatheGeometry([[3.4, -0.35], [3.3, 0.1], [2.2, 0.35], [1.1, 0.8], [0.95, 1.4], [1.5, 1.9]].map(([r, y]) => new THREE.Vector2(r, y)), 40), gold, 0, CLOCHE_H, 0).at(new THREE.TorusGeometry(CLOCHE_R + 0.05, 0.45, 10, 96), gold, 0, 0.2, 0, Math.PI / 2);
       const m = new THREE.Mesh(b.build(), propMat());
       g.add(h, m); g.position.set(K.cx, 0, K.cz);
       this.scene.add(g); castShadow(m);
@@ -239,6 +254,7 @@ export class World {
     for (const { name, matrix } of placedProps) {
       const m = model(name); m.applyMatrix4(matrix);
       this.scene.add(m);
+      addLabel(this.scene, name, matrix);
       for (const c of m.children) castShadow(c as THREE.Mesh);
       if (hasGeo(name + '~far')) {
         // version simplifiée au loin
@@ -256,15 +272,19 @@ export class World {
     this.scene.add(new THREE.Mesh(conf.build(), propMat()));
     // plaque de laiton du bureau
     const pl = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.42), label(520, 84, () => T('Gestion des ouvrières'), { bg: '#d9ac4a', color: '#3a2410', size: 46 }));
-    pl.rotation.y = Math.PI; pl.position.set(MANAGER.x - 0.9, 0.52, MANAGER.z - 1.45);
+    const ms = MANAGER.s; pl.scale.setScalar(ms); pl.rotation.y = Math.PI; pl.position.set(MANAGER.x - 0.9 * ms, 0.52 * ms, MANAGER.z - 1.45 * ms);
     this.scene.add(pl);
   }
 
   // ───── Portique du nid : poteaux, fanions, lanternes, pancarte ─────
   private gate() {
-    const b = new Builder(), wood = defMat('#8a5a32', { kind: 1, scale: 0.8, rough: 0.7 }), z = NEST.z - 4.2, x0 = NEST.x - 4.2;
-    for (const x of [x0, x0 + 8.4]) b.at(new THREE.CylinderGeometry(0.13, 0.16, 4.6, 12), wood, x, 2.3, z);
-    b.at(new THREE.BoxGeometry(9.2, 0.28, 0.28), wood, NEST.x, 4.5, z);
+    const b = new Builder(), wood = defMat('#7d5230', { kind: 1, scale: 0.4, rough: 0.8, bump: 1.4 }), rope = defMat('#d8c08a', { kind: 4, scale: 0.12, rough: 0.9 }), z = NEST.z - 4.2, x0 = NEST.x - 4.2, P = (x: number, y: number, zz = z) => new THREE.Vector3(x, y, zz);
+    // deux branches fourchues et une traverse, liées par de la corde
+    for (const [x, k] of [[x0, -1], [x0 + 8.4, 1]]) {
+      branch(b, [P(x + 0.12 * k, -0.2), P(x - 0.05 * k, 1.3), P(x + 0.09 * k, 2.7), P(x, 4.2), P(x + 0.16 * k, 5)], 0.19, 0.1, wood, 10); branch(b, [P(x, 3.9), P(x + 0.42 * k, 4.35), P(x + 0.62 * k, 4.95)], 0.1, 0.05, wood, 8); branch(b, [P(x + 0.05 * k, 2.1), P(x + 0.35 * k, 2.4, z + 0.1), P(x + 0.45 * k, 2.75, z + 0.16)], 0.06, 0.03, wood, 7);
+      for (let i = 0; i < 4; i++) b.at(new THREE.TorusGeometry(0.2, 0.035, 6, 18), rope, x, 4.4 + i * 0.06, z, 1.2 + 0.25 * (i % 2), 0, 0.3 * k);
+    }
+    branch(b, [P(x0 - 0.75, 4.38), P(x0 + 1.6, 4.52), P(NEST.x, 4.45), P(x0 + 6.6, 4.56), P(x0 + 9.1, 4.4)], 0.15, 0.12, wood, 10);
     const flag = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-0.25, 0.3, 0, 0.25, 0.3, 0, 0, -0.3, 0], 3)).setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
     ['#e8475f', '#f6c13a', '#3fa0e0', '#5cc46a', '#f08a3a'].forEach((c, k) => { for (let i = k; i < 11; i += 5) b.at(flag, defMat(c, { kind: 10, scale: 0.4 }), x0 + 0.6 + i * 0.72, 4.12 - 0.5 * Math.sin((Math.PI * (i + 0.5)) / 11), z); });
     const glow = defMat('#ffb347', { kind: 16, glow: 2.2 }), iron = defMat('#3a3430', { kind: 5, scale: 0.4, metal: 0.5 });
@@ -349,7 +369,7 @@ export function halo(x: number, y: number, z: number, size: number, color: strin
 interface LabelOpts { bg?: string; color: string; size: number; stroke?: string }
 function textMat(tex: THREE.Texture) {
   return surf({
-    transparent: true, offset: -2, uniforms: { tex: { value: tex } }, decl: 'VARY vec2 vU;', vdecl: '', fdecl: 'uniform sampler2D tex;', vert: 'vU = uv;',
+    cut: true, transparent: true, offset: -2, uniforms: { tex: { value: tex } }, decl: 'VARY vec2 vU;', vdecl: '', fdecl: 'uniform sampler2D tex;', vert: 'vU = uv;',
     frag: 'vec4 t = texture(tex, vU); if (t.a < .02) discard; s.col = t.rgb / max(t.a, .01); s.col = pow(s.col, vec3(2.2)); alpha = t.a; s.rough = .7; s.spec = .2;',
   });
 }
@@ -358,7 +378,7 @@ function canvasTex(w: number, h: number) {
   const t = new THREE.CanvasTexture(c); t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.premultiplyAlpha = true;
   return { g: c.getContext('2d')!, t };
 }
-function label(w: number, h: number, text: () => string, o: LabelOpts) {
+export function label(w: number, h: number, text: () => string, o: LabelOpts) {
   const { g, t } = canvasTex(w, h);
   const draw = () => {
     g.clearRect(0, 0, w, h);

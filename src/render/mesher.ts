@@ -53,6 +53,7 @@ export function densityAt(level: Uint8Array, x: number, y: number, z: number): n
   return d;
 }
 
+const hash3 = (x: number, y: number, z: number, s: number) => { let h = (Math.imul(x + 97, 374761393) ^ Math.imul(y + 13, 668265263) ^ Math.imul(z + 53, 1274126177) ^ Math.imul(s, 982451653)) >>> 0; h = Math.imul(h ^ (h >>> 13), 1103515245) >>> 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // hauteur exacte du dessus au rayon r
 const shape = (r: number) => {
   let h = LAYERS * (1 + 0.05 * (1 - (r / CAKE_R) ** 2));
@@ -158,6 +159,12 @@ export function buildChunk(level: Uint8Array, n: number): ChunkMesh {
         nx = (ux * k) + (-sl * ux / sn) * (1 - k); ny = (1 - k) / sn; nz = (uz * k) + (-sl * uz / sn) * (1 - k);
         l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= l; ny /= l; nz /= l;
       }
+    }
+    // mie croquée : la surface est irrégulière, comme arrachée (le sol des galeries reste marchable)
+    if (!top) {
+      const h1 = hash3(ci, cy, ck, 1) - 0.5, h2 = hash3(ci, cy, ck, 2) - 0.5, h3 = hash3(ci, cy, ck, 3) - 0.5, floor = ny > 0.6 ? 1 : 0;
+      vx += h1 * 0.34; vz += h2 * 0.34; if (vy > 0.1) vy += h3 * (floor ? 0.09 : 0.32);
+      nx += h1 * 0.5; nz += h2 * 0.5; ny += h3 * 0.3; l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= l; ny /= l; nz /= l;
     }
     if ((nv + 1) * 4 > nor.length) {
       const p = new Float32Array(pos.length * 2), a = new Int8Array(nor.length * 2), b = new Uint8Array(sh.length * 2);

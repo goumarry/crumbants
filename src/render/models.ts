@@ -49,7 +49,7 @@ export async function loadModels(progress: (f: number) => void) {
 }
 
 // ───── Table des matériaux : ceux du fichier, puis ceux ajoutés par le code ─────
-const MW = 256, matData = new Float32Array(MW * 3 * 4), matTex = new THREE.DataTexture(matData, MW, 3, THREE.RGBAFormat, THREE.FloatType), added = new Map<string, number>();
+const MW = 512, matData = new Float32Array(MW * 3 * 4), matTex = new THREE.DataTexture(matData, MW, 3, THREE.RGBAFormat, THREE.FloatType), added = new Map<string, number>();
 let matCount = 0;
 type MatDef = Pick<Mat, 'color' | 'glow' | 'rough' | 'metal' | 'kind' | 'scale' | 'bump'>;
 function writeMat(m: MatDef, i: number) {

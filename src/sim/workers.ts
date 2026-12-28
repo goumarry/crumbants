@@ -4,12 +4,13 @@
 // plus rapide (nid ou entrepôt), puis retournent prolonger LEUR galerie.
 // ─────────────────────────────────────────────────────────────
 import { FX, NB_CAKES, NEST } from '../core/cfg';
-import { TAU, dist3, v3, type V3 } from '../core/math';
+import { TAU, dist3, v3, wrapPi, type V3 } from '../core/math';
 import { F } from '../core/lang';
 import type { GameState } from './game';
-import type { CakeSim, DigStep } from './gallery';
+import type { CakeSim, DigStep, Pt } from './gallery';
 import { direct, door, routeFromNest, routeLength, type P2 } from './layout';
-import { nestH } from './terrain';
+import { STUMP, nestH } from './terrain';
+import { MA } from './gallery';
 
 export type WorkerState = 'rest' | 'travel' | 'dig';
 
@@ -19,7 +20,7 @@ export class Worker {
   pos: V3 = v3(); prev: V3 = v3();
   yaw = 0;
   state: WorkerState = 'rest';
-  path: V3[] | null = null; pathI = 0; speedMul = 1;
+  path: Pt[] | null = null; pathI = 0; speedMul = 1; seg = -1; wall = false; // wall : elle est sur une paroi
   onArrive: (() => void) | null = null;
   load = 0; loadV = 0; loadC = -1;   // charge, sa valeur, gâteau d'origine (couleur)
   base: P2 | null = null; baseCake = -1; // l'entrepôt d'où elle repart (null : le nid)
@@ -35,17 +36,26 @@ export class Worker {
   dropping = false;
   biteT = 0; idleT = 0;
   store = -1;                // entrepôt visé (-1 : le nid)
-  constructor(readonly id: number, readonly sector: number, readonly explorer: boolean, readonly prefY: number) {}
+  helped = 0; fear = 0;      // vient d'aider une camarade ; fuit une araignée (secondes)
+  readonly pace: number; readonly lane: number; // chacune son allure, et sa place dans la file (elles roulent à droite)
+  constructor(readonly id: number, readonly sector: number, readonly explorer: boolean, readonly prefY: number) {
+    const h = (Math.imul(id, 0x9e3779b1) >>> 0) / 4294967296;
+    this.pace = 0.9 + 0.22 * h; this.lane = (h * 7.13) % 1;
+  }
 }
 
 // Le nid se rejoint comme la joueuse : on escalade le dôme et on dépose par le trou du sommet.
-const DOME_R = [6.2, 4.8, 3.8, 2.8, 1.9, 1.25, 0.6, 0.1];
+const DOME_R = [6.8, 6, 5.2, 4.5, 3.9, 3.3, 2.7, 2.1, 1.6, 1.2, 0.6, 0.1];
 const domeAt = (ux: number, uz: number, r: number) => v3(NEST.x + ux * r, nestH(ux * r, uz * r) + 0.03, NEST.z + uz * r);
 const nestR = (q: V3) => Math.hypot(q.x - NEST.x, q.z - NEST.z);
 const isNestCenter = (q: V3) => nestR(q) < 0.707 && q.y < 0.3;
 const outward = (q: V3): [number, number] => {
   const x = q.x - NEST.x, z = q.z - NEST.z, l = Math.hypot(x, z);
-  return l < 0.01 ? [0, -1] : [x / l, z / l];
+  if (l < 0.01) return [0, -1];
+  // la souche barre la route : on passe sur son côté
+  const a = Math.atan2(z, x), s = Math.atan2(STUMP.z, STUMP.x), d = wrapPi(a - s), w = Math.asin((STUMP.r + 0.6) / Math.hypot(STUMP.x, STUMP.z));
+  if (Math.abs(d) < w) { const b = s + (d < 0 ? -w : w); return [Math.cos(b), Math.sin(b)]; }
+  return [x / l, z / l];
 };
 const NEST_P: P2 = { x: NEST.x, z: NEST.z };
 
@@ -53,7 +63,7 @@ export class Colony {
   readonly workers: Worker[] = [];
   alloc: number[] = new Array(NB_CAKES).fill(0); // ouvrières voulues par gâteau
   recruitTo = 0;                                 // gâteau des nouvelles recrues (-1 : repos)
-  private nextId = 1;
+  private nextId = 1; private n = 0;
   // mesures (tests)
   readonly stats = { planOk: 0, planNull: 0, dropNest: 0, dropStore: 0 };
 
@@ -62,7 +72,7 @@ export class Colony {
   get wanted() { return this.g.upg.recruit; }
   get allocated() { let s = 0; for (const a of this.alloc) s += a; return s; }
   get resting() { return Math.max(0, this.wanted - this.allocated); }
-  wstats() { const t = this.g.upg.train; return { load: FX.wLoad(t), rate: FX.wRate(t), speed: FX.wSpeed(t) }; }
+  wstats() { const t = this.g.upg.train, M = this.g.meta, k = 1 + 0.1 * M.perks.gelee; return { load: Math.max(1, Math.round(FX.wLoad(t) * k * M.mod('wload'))), rate: FX.wRate(t) * k, speed: FX.wSpeed(t) * k * M.mod('worker') }; }
 
   clear() { this.workers.length = 0; this.alloc.fill(0); this.recruitTo = 0; }
 
@@ -106,6 +116,7 @@ export class Colony {
     }
     this.sync();
   }
+  setRecruit(cake: number) { this.recruitTo = cake; }
   allTo(cake: number) { this.alloc.fill(0); this.alloc[cake] = this.wanted; this.sync(); }
   spread() {
     const list = this.g.cakes.filter(K => K.unlocked && K.remaining > 0).map(K => K.index);
@@ -116,19 +127,19 @@ export class Colony {
   }
 
   // ───── Déplacements ─────
-  private setPath(w: Worker, path: V3[], speedMul: number, onArrive: () => void) {
+  private setPath(w: Worker, path: Pt[], speedMul: number, onArrive: () => void) {
     w.dropping = false;
     w.path = this.overDome(w, this.avoidBuildings(path));
-    w.pathI = 0; w.speedMul = speedMul; w.onArrive = onArrive;
+    w.pathI = 0; w.seg = -1; w.speedMul = speedMul; w.onArrive = onArrive;
     w.state = 'travel';
   }
 
-  private overDome(w: Worker, path: V3[]): V3[] {
-    const res: V3[] = [];
+  private overDome(w: Worker, path: Pt[]): Pt[] {
+    const res: Pt[] = [];
     let first = 0;
     while (first < path.length && isNestCenter(path[first])) first++;
     const rNow = nestR(w.pos);
-    if (rNow < 6.4 && w.pos.y > 0.05 && first < path.length) {
+    if (rNow < 6.9 && w.pos.y > 0.05 && first < path.length) {
       // on part du dôme : redescendre du côté de la destination
       const [ux, uz] = outward(path[first]);
       for (let i = DOME_R.length - 1; i >= 0; i--) if (DOME_R[i] > rNow + 0.2) res.push(domeAt(ux, uz, DOME_R[i]));
@@ -144,10 +155,10 @@ export class Colony {
   }
 
   // Sur la couverture, un trajet qui traverse une machine la contourne
-  private avoidBuildings(path: V3[]): V3[] {
+  private avoidBuildings(path: Pt[]): Pt[] {
     const fac = this.g.factory;
     if (!fac.machines) return path;
-    const res: V3[] = [];
+    const res: Pt[] = [];
     let a: V3 | null = null;
     for (const q of path) {
       if (a && a.y < 0.3 && q.y < 0.3) {
@@ -196,6 +207,7 @@ export class Colony {
   private tryEscape(w: Worker): boolean {
     if (w.at < 0 || w.p < 0) return false;
     const K = this.g.cakes[w.at];
+    w.p = K.settle(w.p);
     if (K.pathOut(w.p)) return false;
     const e = K.escapeStep(w.p);
     if (!e) return false;
@@ -246,23 +258,26 @@ export class Colony {
     if (w.at >= 0 && w.at !== w.cake && w.p >= 0) { this.goDrop(w); return; }
     const g = this.g, K = g.cakes[w.cake];
     if (K.remaining <= 0) { if (w.load > 0) this.goDrop(w); else w.idleT = 1; return; }
+    if (w.at === w.cake && w.p >= 0) w.p = K.settle(w.p);
     let step: DigStep | null = null;
     if (w.resume && w.siteCake === w.cake) {
       // finir la section commencée au voyage précédent (si personne ne l'a reprise)
       const r = w.resume; w.resume = null;
       r.r = r.r.filter(b => K.cake[b] !== 0);
       K.reserveFaces(this.workers, w);
-      if (r.cake === K.index && r.r.length && K.standable(r.from) && K.galleries().dist[r.from] !== Infinity && !K.anyReserved(r.r)) step = r;
+      if (r.top) r.from = K.settle(r.from);
+      if (r.cake === K.index && r.r.length && K.standable(r.from) && (r.top || K.galleries().dist[r.from] !== Infinity) && !K.anyReserved(r.r)) step = r;
     }
     if (w.siteCake !== w.cake) w.site = -1;
     step ??= K.planFor(w, this.workers);
     this.stats[step ? 'planOk' : 'planNull']++;
-    K.notePlan(!!step);
     if (!step) {
       if (w.load > 0) this.goDrop(w); // plus rien à creuser par ici : elle rapporte ce qu'elle a
-      else w.idleT = 2 + g.rand() * 2;
+      else w.idleT = 0.6 + g.rand();
       return;
     }
+    // sac déjà bien rempli et chantier suivant à l'autre bout : elle va d'abord vendre
+    if (w.load > 0 && w.p >= 0 && w.at === w.cake && w.p !== step.from) { const l = K.localPath(w.p, step.from), far = l ? l.length * 2 : 60; if (far * (w.load / this.wstats().load) > 14) { this.goDrop(w); return; } }
     const path: V3[] = [], s = step;
     if (w.at === w.cake && w.p >= 0) {
       if (w.p !== s.from) {
@@ -289,12 +304,20 @@ export class Colony {
 
   // ───── Pas de simulation ─────
   tick(dt: number) {
-    const g = this.g, ws = this.wstats();
+    const g = this.g, ws = this.wstats(), foes = g.war.foes.filter(f => f.out), down = this.workers.filter(w => w.stun > 0.6);
+    this.n++;
     for (const w of this.workers) {
       w.prev.x = w.pos.x; w.prev.y = w.pos.y; w.prev.z = w.pos.z;
-      w.biteT = Math.max(0, w.biteT - dt * 4);
+      w.biteT = Math.max(0, w.biteT - dt * 4); w.helped = Math.max(0, w.helped - dt); w.fear = Math.max(0, w.fear - dt);
       if (w.stun > 0) { w.stun -= dt; if (w.stun <= 0) this.afterStun(w); continue; }
-      if (w.state === 'travel') this.follow(w, ws.speed, dt);
+      if (w.state === 'travel') {
+        if (((w.id + this.n) & 3) === 0) {
+          // une araignée tout près : elle détale ; une camarade assommée : elle la relève au passage
+          if (foes.length && w.pos.y < 1.5 && foes.some(f => (f.pos.x - w.pos.x) ** 2 + (f.pos.z - w.pos.z) ** 2 < 49)) w.fear = 1;
+          for (const o of down) if (o.stun > 0.6 && (o.pos.x - w.pos.x) ** 2 + (o.pos.z - w.pos.z) ** 2 < 1.7 && Math.abs(o.pos.y - w.pos.y) < 1.2) { o.stun = 0.35; w.helped = 0.7; w.biteT = 1; g.emit({ type: 'help', pos: v3(o.pos.x, o.pos.y + 0.7, o.pos.z) }); break; }
+        }
+        if (w.helped <= 0) this.follow(w, ws.speed * w.pace * (w.fear > 0 ? 1.45 : 1), dt);
+      }
       else if (w.state === 'dig') this.dig(w, ws, dt);
       else {
         w.idleT -= dt;
@@ -334,19 +357,39 @@ export class Colony {
     }
   }
 
+  // Début d'un tronçon : le dessus du gâteau a pu changer de hauteur, et une marche trop haute se grimpe le long de la paroi
+  private climb(w: Worker) {
+    const path = w.path!, t = path[w.pathI], a = w.pos, last = path[w.pathI - 1];
+    w.seg = w.pathI; w.wall = !!t.wall && !!last?.wall;
+    if (t.wall) return;
+    if (t.top !== undefined) { const K = this.g.cakeNear(t.x, t.z, 1); if (K) t.y = K.mpos(K.topNode(t.top)).y; }
+    else if (last?.top === undefined) return;
+    const dx = t.x - a.x, dz = t.z - a.z, l = Math.hypot(dx, dz), up = t.y > a.y;
+    if (Math.abs(t.y - a.y) < 1.5 || l < 0.3) return;
+    // la paroi est au bord de la colonne la plus haute : celle où elle va, ou celle d'où elle part
+    const ux = dx / l, uz = dz / l, cell = (v: number) => 2 * Math.floor((v + 1) / 2), G = this.g.cakeNear(a.x, a.z, 3)!;
+    const cx = up || !G ? t.x : cell(a.x - G.cx) + G.cx, cz = up || !G ? t.z : cell(a.z - G.cz) + G.cz, E = 1.07;
+    // sortie de la case haute, dans le sens de la marche (ou entrée, à l'envers)
+    const s = up ? -1 : 1, ox = up ? 0 : a.x - cx, oz = up ? 0 : a.z - cz, ex = ux * s, ez = uz * s;
+    const k = Math.max(0, Math.min(Math.abs(ex) > 1e-3 ? (E - Math.sign(ex) * ox) / Math.abs(ex) : 1e9, Math.abs(ez) > 1e-3 ? (E - Math.sign(ez) * oz) / Math.abs(ez) : 1e9));
+    const wx = (up ? t.x : a.x) + ex * Math.min(k, l), wz = (up ? t.z : a.z) + ez * Math.min(k, l);
+    path.splice(w.pathI, 0, { x: wx, y: a.y, z: wz, wall: true }, { x: wx, y: t.y, z: wz, wall: true });
+  }
+
   private follow(w: Worker, speed: number, dt: number) {
     if (!w.path || w.pathI >= w.path.length) {
       const cb = w.onArrive;
-      w.onArrive = null; w.path = null;
+      w.onArrive = null; w.path = null; w.wall = false;
       w.state = 'rest'; w.idleT = 0;
       cb?.();
       return;
     }
     let budget = speed * w.speedMul * dt;
     while (budget > 0 && w.pathI < w.path.length) {
+      if (w.seg !== w.pathI) this.climb(w);
       const t = w.path[w.pathI];
       // un éboulis est tombé sur le passage : elle s'arrête devant et replanifie
-      if (w.pathI > 0 && w.blocked < 4) {
+      if (w.pathI > 0 && w.blocked < 4 && !t.wall && t.top === undefined) {
         const K = this.rubbleAt(t);
         if (K) {
           w.blocked++;
@@ -382,13 +425,14 @@ export class Colony {
     while (w.stepI < s.r.length && K.cake[s.r[w.stepI]] === 0) w.stepI++;
     if (w.stepI >= s.r.length) {
       K.invalidateGalleries();
+      if (s.top) s.to = K.topNode(s.to % MA);
       if (!K.feveHint && K.feve >= 0 && !K.found && K.contains(s.to, K.feve)) {
         K.feveHint = true;
         const p = K.wpos(K.feve);
         g.emit({ type: 'feveHint', cake: K.index, pos: v3(p.x, p.y + 0.5, p.z) });
       }
       w.step = null; w.resume = null; w.siteCake = K.index;
-      const go = () => this.setPath(w, [K.mpos(s.to)], 1, () => { w.p = s.to; w.state = 'rest'; w.idleT = 0.05; });
+      const go = () => this.setPath(w, [s.top ? { ...K.mpos(s.to), top: s.to % MA } : K.mpos(s.to)], 1, () => { w.p = s.to; w.state = 'rest'; w.idleT = 0.05; });
       if (w.escaping) { w.escaping = false; w.site = s.to; go(); return; } // passage rouvert
       // on n'entre que si c'est une vraie case de galerie
       const enter = K.standable(s.to);
